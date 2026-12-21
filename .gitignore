@@ -1,6 +1,6 @@
 # Your videos and audio stay on your computer
 media/*
-!media/README.md
+!media/.gitkeep
 certs/
 __pycache__/
 bin/

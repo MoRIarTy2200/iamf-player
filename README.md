@@ -21,7 +21,7 @@ Give it the MP4 written by your IAMF muxer, or the separate video and WAV files.
 
    The first start unpacks it, which needs [FFmpeg](https://ffmpeg.org) in a recent version (tested with 9.0): `brew install ffmpeg` on Mac (Python 3 is also needed), `winget install Gyan.FFmpeg` on Windows.
 
-   **Without FFmpeg**, put the separate files there instead: `video.mp4`, `ambisonic.wav` and, if you have it, `headlocked.wav`. See [`media/README.md`](media/README.md). To share a project with people who do not have FFmpeg, send them these unpacked files.
+   **Without FFmpeg**, put the separate files there instead: `video.mp4`, `ambisonic.wav` and, if you have it, `headlocked.wav`. See [Media files](#media-files). To share a project with people who do not have FFmpeg, send them these unpacked files.
 3. Start the player. It opens Google Chrome at `http://localhost:8360`.
    - **Mac:** double-click `start-mac.command`. If macOS blocks it, go to System Settings > Privacy & Security > Open Anyway.
    - **Windows 10/11:** double-click `start-windows.exe`. It is not signed, so Windows may show a warning: More info > Run anyway.
@@ -36,11 +36,32 @@ Needs Python 3 on the computer. Motion sensors and a Cardboard view are availabl
 - **USB:** enable USB debugging, install `adb`, run `python3 server.py --usb`, then open `http://localhost:8360` on the phone.
 - **Wi-Fi:** run `python3 server.py --lan` (needs `openssl`) and open the https address it prints. Chrome warns about the self-signed certificate: Advanced > Proceed. Anyone on the same network can open the player while it runs.
 
-## Preparing the files
+## Media files
 
-WAV files can be 16, 24 or 32-bit PCM, or 32-bit float. H.264 video works almost everywhere; HEVC depends on the browser and hardware.
+Everything goes into the `media` folder. Git ignores its contents, so your videos and audio stay on your computer.
 
-Phones need a lighter copy of 8K videos, `video-mobile.mp4`. The player makes it if you start it once with `--mobile` (`./start-mac.command --mobile`, `start-windows.exe --mobile` or `python3 server.py --mobile`). It needs FFmpeg and can take several minutes.
+### One file: `iamf.mp4`
+
+FFmpeg unpacks it into the separate files below when you start the player. This happens once; if you replace `iamf.mp4`, it is unpacked again. The unpacked files take about as much space as the original. `iamf-unpacked.txt` records what was unpacked: leave it there.
+
+The mix must contain one ambisonic element (1st to 3rd order, mono mode) and, optionally, one stereo element, which is treated as head-locked. The default mix gains are applied; gains that change over time are not.
+
+### Or the separate files
+
+These need no FFmpeg. Files you put here yourself are never overwritten: if `video.mp4` or one of the WAV files is yours, `iamf.mp4` is ignored.
+
+| File | Required | What it is |
+|---|---|---|
+| `video.mp4` | yes | Equirectangular 360° video, 2:1, mono (not stereoscopic). Its own audio is ignored. |
+| `ambisonic.wav` | yes | AmbiX mix (ACN/SN3D): 4, 9 or 16 channels (1st, 2nd or 3rd order). |
+| `headlocked.wav` | no | Stereo mix that does not turn with the head. Same sample rate as `ambisonic.wav`. |
+| `video-mobile.mp4` | no | Lighter copy of the video, used on phones and tablets. |
+
+All files must start at the same instant. WAV files can be 16, 24 or 32-bit PCM, or 32-bit float. H.264 video works almost everywhere; HEVC depends on the browser and hardware.
+
+### Lighter copy for phones
+
+Phones need a lighter copy of 8K videos. The player makes `video-mobile.mp4` if you start it once with `--mobile`: `./start-mac.command --mobile`, `start-windows.exe --mobile` or `python3 server.py --mobile`. It needs FFmpeg and can take several minutes. If you change the video, delete the old copy and make it again.
 
 ## How it works
 
