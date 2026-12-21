@@ -13,6 +13,7 @@ if (-e "$base/media/iamf.mp4" && !(-e "$base/media/video.mp4" && -e "$base/media
   print "\n  Unpacking media/iamf.mp4 needs Python 3 and FFmpeg. With Homebrew: brew install python ffmpeg\n";
 }
 $| = 1; print "\n  Player: $url\n\n  To stop: Ctrl+C or close this window.\n\n"; browser();
+print "  Phones cannot connect: that needs Python 3 (brew install python).\n\n";
 $SIG{CHLD} = 'IGNORE'; $SIG{PIPE} = 'IGNORE';
 while (1) {
   my $c = $srv->accept or next;

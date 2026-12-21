@@ -17,12 +17,16 @@ static class Unpack {
   static string media;
   static string P(string n) { return Path.Combine(media, n); }
 
-  public static void Prepare(string folder, bool mobile) {
+  public static void Prepare(string folder) {
     media = folder;
-    try { Run(); if (mobile) MakeMobile(); }
-    catch (Problem e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
-    catch (IOException e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
-    catch (UnauthorizedAccessException e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
+    Guard("Problem with the media folder: ", () => { File.Delete(P("part-" + Mobile)); Run(); });   // the part file may be left over from an interrupted start
+  }
+  public static void PrepareMobile() { Guard("The copy for phones could not be made: ", MakeMobile); }
+  static void Guard(string what, Action work) {
+    try { work(); }
+    catch (Problem e) { Console.WriteLine("\n  " + what + e.Message); }
+    catch (IOException e) { Console.WriteLine("\n  " + what + e.Message); }
+    catch (UnauthorizedAccessException e) { Console.WriteLine("\n  " + what + e.Message); }
   }
 
   class Mix { public List<int> Ambi; public double AmbiDb; public int Stereo = -1; public double StereoDb; }
@@ -117,17 +121,17 @@ static class Unpack {
   }
 
   // Runs in the media folder with plain file names, so nothing in the arguments needs quoting.
-  static int Tool(string name, string args, bool capture, out string output) {
+  static int Tool(string name, string args, bool capture, out string output, bool background = false) {
     var i = new ProcessStartInfo(name, args) { UseShellExecute = false, WorkingDirectory = media, RedirectStandardOutput = capture };
     if (capture) i.StandardOutputEncoding = Encoding.UTF8;
-    try { using (Process p = Process.Start(i)) { output = capture ? p.StandardOutput.ReadToEnd() : ""; p.WaitForExit(); return p.ExitCode; } }
+    try { using (Process p = Process.Start(i)) { if (background) try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { } output = capture ? p.StandardOutput.ReadToEnd() : ""; p.WaitForExit(); return p.ExitCode; } }
     catch (System.ComponentModel.Win32Exception) {
       throw new Problem("FFmpeg is needed to unpack iamf.mp4. Install it with:\n    winget install Gyan.FFmpeg\n" +
         "  or put ffmpeg.exe and ffprobe.exe next to start-windows.exe. Then start the player again.");
     }
   }
-  static void FFmpeg(string args) {
-    string o; if (Tool("ffmpeg", "-v error -stats -nostdin -y " + args, false, out o) != 0) throw new Problem("FFmpeg failed: see the message above.");
+  static void FFmpeg(string args, bool background = false) {
+    string o; if (Tool("ffmpeg", "-v error " + (background ? "" : "-stats ") + "-nostdin -y " + args, false, out o, background) != 0) throw new Problem("FFmpeg failed: see the message above.");
   }
 
   static void Run() {
@@ -157,15 +161,22 @@ static class Unpack {
     Console.WriteLine("  Done: " + mix.Ambi.Count + " ambisonic channels" + (head ? " + head-locked stereo." : "."));
   }
 
+  // Phones cannot play videos wider than 4096 pixels: makes a smaller copy if it is needed and missing.
+  // The page looks for the "part-" name to know that the copy is on its way.
   static void MakeMobile() {
     if (File.Exists(P(Mobile)) || !File.Exists(P(Video))) return;
-    Console.WriteLine("\n  Making media/" + Mobile + " (this can take several minutes)...");
+    string w; int width;
+    try { Tool("ffprobe", "-v error -select_streams v:0 -show_entries stream=width -of default=nk=1:nw=1 " + Video, true, out w); }
+    catch (Problem) { Console.WriteLine("  Without FFmpeg, phones may not be able to play videos wider than 4096 pixels.\n"); return; }
+    if (!int.TryParse(w.Trim().Split('\n')[0].Trim(), out width) || width <= 4096) return;
+    Console.WriteLine("  Preparing media/" + Mobile + ", a lighter copy for phones. It can take several minutes.\n  You can already watch on this computer...\n");
     string part = "part-" + Mobile;
     try {
-      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 19 -maxrate 50M -bufsize 60M -g 25 -write_tmcd 0 -movflags +faststart " + part);
+      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 19 -maxrate 50M -bufsize 60M -g 25 -write_tmcd 0 -movflags +faststart " + part, true);
       var ours = new HashSet<string>(); ReadStamp(new HashSet<string>(), ours);
       if (ours.Contains(Video)) File.AppendAllText(P(Stamp), Mobile + " " + new FileInfo(P(part)).Length + "\n");
       File.Move(P(part), P(Mobile));
+      Console.WriteLine("  The copy for phones is ready.\n");
     } finally { File.Delete(P(part)); }
   }
 }

@@ -1,10 +1,15 @@
-// Minimal server for Windows: http://localhost only, and only the web and media folders next to the program.
+// Local server for Windows: http://localhost:8360 on this computer, https on port 8443 for phones on the same network.
+// It only exposes the web and media folders next to the program. With --local, phones cannot connect.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -16,8 +21,8 @@ static class Program {
     { ".wav", "audio/wav" } };
 
   static int Main(string[] args) {
-    int port = 8360; bool open = true, mobile = false;
-    foreach (string a in args) { int n; if (int.TryParse(a, out n)) port = n; else if (a == "--no-browser") open = false; else if (a == "--mobile") mobile = true; }
+    int port = 8360; bool open = true, phones = true;
+    foreach (string a in args) { int n; if (int.TryParse(a, out n)) port = n; else if (a == "--no-browser") open = false; else if (a == "--local") phones = false; }
     string url = "http://localhost:" + port;
     root = AppDomain.CurrentDomain.BaseDirectory;
     if (!File.Exists(Path.Combine(root, "web", "index.html"))) {
@@ -30,21 +35,65 @@ static class Program {
       Console.WriteLine("\n  Port " + port + " is already in use: the player may already be running.\n\n  Press Enter to close.");
       if (open) Browser(url); Console.ReadLine(); return 1;
     }
-    Unpack.Prepare(Path.Combine(root, "media"), mobile);
-    Console.WriteLine("\n  Player: " + url + "\n\n  To stop the player, close this window.\n");
+    Unpack.Prepare(Path.Combine(root, "media"));
+    Console.WriteLine("\n  This computer:      " + url);
+    if (phones) {
+      try {
+        IPAddress ip = LanAddress(); if (ip == null) throw new IOException("no network found");
+        X509Certificate2 cert = Certificate(ip);
+        TcpListener lan = new TcpListener(ip, HttpsPort); lan.Start(64);
+        Background(() => Accept(lan, cert));
+        Console.WriteLine("  Phone, same Wi-Fi:  https://" + ip + ":" + HttpsPort +
+          "\n                      Chrome warns that the connection is not private: Advanced > Proceed." +
+          "\n                      If Windows Firewall asks, allow access on private networks." +
+          "\n                      Anyone on this network can open it. To prevent this, start with --local.");
+      } catch (Exception e) { Console.WriteLine("  Phone, same Wi-Fi:  not available (" + e.Message + ")"); }
+    }
+    Console.WriteLine("\n  To stop the player, close this window.\n");
+    if (phones) Background(Unpack.PrepareMobile);
     if (open) Browser(url);
-    while (true) {
-      TcpClient c = listener.AcceptTcpClient();
-      Thread t = new Thread(Client); t.IsBackground = true; t.Start(c);
+    Accept(listener, null); return 0;
+  }
+  const int HttpsPort = 8443;
+  static void Background(ThreadStart work) { Thread t = new Thread(work); t.IsBackground = true; t.Start(); }
+  static void Accept(TcpListener listener, X509Certificate2 cert) {
+    while (true) { TcpClient c = listener.AcceptTcpClient(); Background(() => Client(c, cert)); }
+  }
+  static IPAddress LanAddress() {
+    using (Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)) {
+      try { s.Connect("192.0.2.1", 9); return ((IPEndPoint)s.LocalEndPoint).Address; }   // sends nothing
+      catch (SocketException) { return null; }
+    }
+  }
+  // Self-signed, one per address, kept in certs so that the phone only has to accept it once.
+  static X509Certificate2 Certificate(IPAddress ip) {
+    string dir = Path.Combine(root, "certs"), file = Path.Combine(dir, ip + ".pfx");
+    if (File.Exists(file)) {
+      X509Certificate2 old = new X509Certificate2(File.ReadAllBytes(file)); if (old.NotAfter > DateTime.Now.AddDays(1)) return old;
+    }
+    using (RSA rsa = RSA.Create()) {
+      rsa.KeySize = 2048;
+      var req = new CertificateRequest("CN=IAMF Player local", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+      var names = new SubjectAlternativeNameBuilder(); names.AddIpAddress(ip); names.AddDnsName("localhost"); req.CertificateExtensions.Add(names.Build());
+      byte[] pfx; using (var c = req.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(365))) pfx = c.Export(X509ContentType.Pfx);
+      Directory.CreateDirectory(dir); File.WriteAllBytes(file, pfx);
+      return new X509Certificate2(pfx);          // Windows needs the key to be reloaded this way
     }
   }
   static void Browser(string url) {
     try { Process.Start(new ProcessStartInfo("chrome.exe", url) { UseShellExecute = true }); }
     catch { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { } }
   }
-  static void Client(object o) {
-    using (TcpClient c = (TcpClient)o) {
-      try { c.NoDelay = true; Stream s = new BufferedStream(c.GetStream(), 8192); while (Serve(s)) { } } catch { }
+  static void Client(TcpClient c, X509Certificate2 cert) {
+    using (c) {
+      try {
+        c.NoDelay = true; Stream net = c.GetStream();
+        if (cert != null) {
+          c.ReceiveTimeout = c.SendTimeout = 60000;
+          SslStream tls = new SslStream(net); tls.AuthenticateAsServer(cert, false, SslProtocols.Tls12, false); net = tls;
+        }
+        Stream s = new BufferedStream(net, 8192); while (Serve(s)) { }
+      } catch { }
     }
   }
   static string Line(Stream s) {

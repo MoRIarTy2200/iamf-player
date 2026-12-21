@@ -31,10 +31,15 @@ Use headphones. Drag to look around, scroll to zoom, press space to play or paus
 
 ## Android phone or tablet
 
-Needs Python 3 on the computer. Motion sensors and a Cardboard view are available.
+Phones on the same Wi-Fi can connect by default, with motion sensors and a Cardboard view.
 
-- **USB:** enable USB debugging, install `adb`, run `python3 server.py --usb`, then open `http://localhost:8360` on the phone.
-- **Wi-Fi:** run `python3 server.py --lan` (needs `openssl`) and open the https address it prints. Chrome warns about the self-signed certificate: Advanced > Proceed. Anyone on the same network can open the player while it runs.
+1. Start the player on the computer as usual. On Mac and Linux this needs Python 3 and `openssl`.
+2. In Chrome on the phone, open the `https://...:8443` address shown in the player window.
+3. Chrome warns about the self-signed certificate: Advanced > Proceed. If Windows Firewall asks, allow access on private networks.
+
+If your network blocks connections between devices, use USB: enable USB debugging, install `adb`, connect the phone, start the player on a Mac or Linux computer and open `http://localhost:8360` on the phone.
+
+**While the player runs, anyone on the same network can open it, without a password.** To keep it on your computer only, start it with `--local`: `./start-mac.command --local`, `start-windows.exe --local` or `python3 server.py --local`.
 
 ## Media files
 
@@ -61,7 +66,7 @@ All files must start at the same instant. WAV files can be 16, 24 or 32-bit PCM,
 
 ### Lighter copy for phones
 
-Phones need a lighter copy of 8K videos. The player makes `video-mobile.mp4` if you start it once with `--mobile`: `./start-mac.command --mobile`, `start-windows.exe --mobile` or `python3 server.py --mobile`. It needs FFmpeg and can take several minutes. If you change the video, delete the old copy and make it again.
+Phones cannot play videos wider than 4096 pixels, such as 8K. If yours is wider and `video-mobile.mp4` is missing, the player makes it in the background with FFmpeg. It can take several minutes; phones wait for it, while the computer can already play. If you put a different `video.mp4` there yourself, delete the old copy.
 
 ## How it works
 
@@ -69,7 +74,7 @@ Phones need a lighter copy of 8K videos. The player makes `video-mobile.mp4` if 
 - `web/sh.js` computes the spherical harmonic rotation (up to 3rd order).
 - `web/player.js` reads the WAV files in chunks and draws the video with WebGL 2.
 - `unpack.py` and `windows/Unpack.cs` split `iamf.mp4` into video and WAV files with FFmpeg. The video is copied, not re-encoded.
-- `server.py`, `server.pl` and `windows/Program.cs` are three equivalent local servers. They only expose `web` and `media`. The Perl one is used on Macs without Python and cannot unpack `iamf.mp4`.
+- `server.py`, `server.pl` and `windows/Program.cs` are three equivalent local servers. They only expose `web` and `media`. The Perl one is used on Macs without Python: it cannot unpack `iamf.mp4` or accept phones.
 
 To rebuild the Windows program: `dotnet build windows -c Release -f net48`, then copy `windows/bin/Release/net48/start-windows.exe` to the main folder.
 

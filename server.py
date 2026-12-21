@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""IAMF Player local server. By default it only answers this computer, at http://localhost:8360.
+"""IAMF Player local server: http://localhost:8360 on this computer, https on port 8443 for phones on the same network.
 
-  --lan         also serve https on the local network, for a phone on the same Wi-Fi
-  --usb         make it reachable from an Android phone connected with adb
-  --mobile      make media/video-mobile.mp4, a lighter copy of the video for phones
+  --local       only this computer: no access from the network or from phones
   --no-browser  do not open the browser
 
 If media/iamf.mp4 exists it is unpacked first (needs FFmpeg).
 """
-import http.server, os, re, socket, ssl, subprocess, sys, threading, webbrowser
+import http.server, os, re, shutil, socket, ssl, subprocess, sys, threading, webbrowser
 
 import unpack
 
@@ -89,7 +87,9 @@ def certificate(ip):
 
 def main():
     args, url = set(sys.argv[1:]), f"http://localhost:{HTTP_PORT}"
-    if args - {"--lan", "--usb", "--mobile", "--no-browser"}: sys.exit(__doc__)
+    # --lan, --usb and --mobile were needed in older versions: they are now the default.
+    if args - {"--local", "--no-browser", "--lan", "--usb", "--mobile"}: sys.exit(__doc__)
+    media, phones = os.path.join(BASE, "media"), "--local" not in args
 
     def browser():
         if "--no-browser" in args: return
@@ -98,25 +98,28 @@ def main():
     try: local = Server(("127.0.0.1", HTTP_PORT), Handler)
     except OSError:
         print(f"\n  Port {HTTP_PORT} is already in use: the player may already be running.\n"); browser(); sys.exit(1)
-    try: unpack.prepare(os.path.join(BASE, "media"), "--mobile" in args)
+    try: unpack.prepare(media)
     except KeyboardInterrupt: sys.exit("\n  Interrupted.")
     threading.Thread(target=local.serve_forever, daemon=True).start()
-    print(f"\n  This computer:  {url}")
-    if "--lan" in args:
+    print(f"\n  This computer:      {url}")
+    if phones:
         ip = lan_ip()
-        if not ip: print("  No network found.")
-        else:
+        try:
+            if not ip: raise OSError("no network found")
             c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(*certificate(ip))
             lan = Server((ip, HTTPS_PORT), Handler)
             lan.socket = c.wrap_socket(lan.socket, server_side=True, do_handshake_on_connect=False)
             threading.Thread(target=lan.serve_forever, daemon=True).start()
-            print(f"  Same network:   https://{ip}:{HTTPS_PORT}  (anyone on this network can open it)")
-            print("                  Chrome warns that the connection is not private: Advanced > Proceed.")
-    if "--usb" in args:
-        try: ok = subprocess.run(["adb", "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}"], capture_output=True, timeout=8).returncode == 0
-        except (OSError, subprocess.TimeoutExpired): ok = False
-        print(f"  Android on USB: {url}" if ok else "  Android on USB: no device found through adb.")
+            print(f"  Phone, same Wi-Fi:  https://{ip}:{HTTPS_PORT}\n"
+                  "                      Chrome warns that the connection is not private: Advanced > Proceed.\n"
+                  "                      Anyone on this network can open it. To prevent this, start with --local.")
+        except (OSError, subprocess.CalledProcessError) as e: print(f"  Phone, same Wi-Fi:  not available ({e})")
+        try:
+            if shutil.which("adb") and subprocess.run(["adb", "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}"], capture_output=True, timeout=8).returncode == 0:
+                print(f"  Android on USB:     {url}")
+        except (OSError, subprocess.TimeoutExpired): pass
     print("\n  To stop: Ctrl+C or close this window.\n", flush=True)
+    if phones: threading.Thread(target=unpack.prepare_mobile, args=(media,), daemon=True).start()
     browser()
     try: threading.Event().wait()
     except KeyboardInterrupt: pass

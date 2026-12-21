@@ -375,6 +375,17 @@ $('go').onclick = () => begin(false); $('goCard').onclick = () => begin(true);
     if (wavH && wavH.rate !== wavA.rate) throw Error('The two WAV files must have the same sample rate.');
   } catch (e) { return say(e.message, 0); }
   RATE = wavA.rate;
+  if (touch && !has.mobile) {                              // the server may still be making the copy for phones
+    const there = async u => (await fetch(u, { method: 'HEAD' })).ok;
+    for (let wait = 0; ; wait++) {
+      const busy = await there('media/part-video-mobile.mp4').catch(() => true);
+      if (has.mobile = await there(FILES.mobile).catch(() => false)) break;
+      if (!busy && wait > 1) break;
+      if (busy) say('Preparing a lighter copy of the video for phones. This page continues by itself when it is ready.', 0);
+      await new Promise(r => setTimeout(r, busy ? 3000 : 700));
+    }
+    say('');
+  }
   $('quality').hidden = !(has.full && has.mobile);
   setQuality(has.mobile && (touch || !has.full || q.has('mobile')) ? 'mobile' : 'full');
   $('go').disabled = $('goCard').disabled = false;

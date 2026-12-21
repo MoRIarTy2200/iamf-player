@@ -5,6 +5,7 @@
     <TargetFrameworks>net48;net10.0</TargetFrameworks>
     <AssemblyName>start-windows</AssemblyName>
     <LangVersion>7.3</LangVersion>
+    <NoWarn>SYSLIB0057</NoWarn>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

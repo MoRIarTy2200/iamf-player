@@ -90,9 +90,10 @@ def tool(name):
     return name
 
 
-def ffmpeg(media, args):
-    if subprocess.run([tool("ffmpeg"), "-v", "error", "-stats", "-nostdin", "-y"] + args, cwd=media).returncode:
-        raise Problem("FFmpeg failed: see the message above.")
+def ffmpeg(media, args, background=False):
+    # In the background: low priority and no progress line, so that playback is not disturbed.
+    cmd = (["nice", "-n", "10"] if background and os.name == "posix" else []) + [tool("ffmpeg"), "-v", "error"] + ([] if background else ["-stats"])
+    if subprocess.run(cmd + ["-nostdin", "-y"] + args, cwd=media).returncode: raise Problem("FFmpeg failed: see the message above.")
 
 
 def unpack(media):
@@ -129,10 +130,14 @@ def unpack(media):
 
 
 def make_mobile(media):
+    """Phones cannot play videos wider than 4096 pixels: makes a smaller copy if it is needed and missing."""
     path = lambda n: os.path.join(media, n)
+    part = "part-" + MOBILE              # the page looks for this name to know that the copy is on its way
     if os.path.exists(path(MOBILE)) or not os.path.exists(path(VIDEO)): return
-    print(f"\n  Making media/{MOBILE} (this can take several minutes)...", flush=True)
-    part = "part-" + MOBILE
+    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"): return print("  Without FFmpeg, phones may not be able to play videos wider than 4096 pixels.\n", flush=True)
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "default=nk=1:nw=1", VIDEO], cwd=media, capture_output=True, text=True)
+    if not r.stdout.split() or int(r.stdout.split()[0]) <= 4096: return
+    print(f"  Preparing media/{MOBILE}, a lighter copy for phones. You can already watch on this computer...\n", flush=True)
     size = r"=w=min(4096\,iw):h=min(2048\,ih)"
     ways = [([], "scale" + size + ",format=yuv420p", ["libx264", "-preset", "fast", "-crf", "19"])]
     if sys.platform == "darwin":        # all on the GPU: much faster
@@ -141,18 +146,24 @@ def make_mobile(media):
         for i, (decode, scale, encode) in enumerate(ways):
             try:
                 ffmpeg(media, decode + ["-i", VIDEO, "-map", "0:v:0", "-an", "-vf", scale, "-c:v"] + encode +
-                       ["-maxrate", "50M", "-bufsize", "60M", "-g", "25", "-write_tmcd", "0", "-movflags", "+faststart", part]); break
+                       ["-maxrate", "50M", "-bufsize", "60M", "-g", "25", "-write_tmcd", "0", "-movflags", "+faststart", part], background=True); break
             except Problem:
-                if i == len(ways) - 1 or not shutil.which("ffmpeg"): raise
+                if i == len(ways) - 1: raise
         if VIDEO in read_stamp(media)[2]:
             with open(path(STAMP), "a") as f: f.write(f"{MOBILE} {os.path.getsize(path(part))}\n")
         os.replace(path(part), path(MOBILE))
+        print("  The copy for phones is ready.\n", flush=True)
     finally:
         if os.path.exists(path(part)): os.remove(path(part))
 
 
-def prepare(media, mobile):
-    try:
-        unpack(media)
-        if mobile: make_mobile(media)
+def prepare(media):
+    part = os.path.join(media, "part-" + MOBILE)
+    if os.path.exists(part): os.remove(part)         # left over from an interrupted start
+    try: unpack(media)
     except Problem as e: print(f"\n  Problem with the media folder: {e}")
+
+
+def prepare_mobile(media):
+    try: make_mobile(media)
+    except (Problem, OSError) as e: print(f"  The copy for phones could not be made: {e}\n", flush=True)
