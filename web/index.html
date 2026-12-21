@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>IAMF Player</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#eceae4;font:16px/1.45 -apple-system,Roboto,"Segoe UI",sans-serif;overflow:hidden;overscroll-behavior:none}
+[hidden]{display:none!important}
+#stage{position:fixed;inset:0}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas.drag{cursor:grabbing}
+video{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
+button{font:inherit;color:inherit;background:none;border:0;min-height:44px;padding:0 12px;border-radius:6px;cursor:pointer;white-space:nowrap}
+button:hover{background:#ffffff1f}
+button[aria-pressed=true]{background:#e9c46a;color:#1a1608}
+:focus-visible{outline:2px solid #e9c46a;outline-offset:2px}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:24px max(24px,8vw);background:linear-gradient(90deg,#000d,#0006)}
+#start h1{font-size:clamp(30px,6vw,60px);line-height:1.05;font-weight:650;letter-spacing:-.02em;text-wrap:balance}
+#start p{max-width:42ch;color:#cfccc3}
+#start div{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+#start button:disabled{opacity:.4;cursor:default}
+#start button{padding:0 22px;min-height:50px;border:1px solid #ffffff66}
+#start .main{background:#e9c46a;color:#1a1608;border-color:#e9c46a;font-weight:600}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:34px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:linear-gradient(#0000,#000c);transition:opacity .25s}
+#bar.off{opacity:0;pointer-events:none}
+#seek{width:100%;height:28px;accent-color:#e9c46a;display:block}
+#row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+#time{font-variant-numeric:tabular-nums;margin:0 auto 0 6px;font-size:14px}
+#cb{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;background:#000b;border-radius:8px;padding:4px 8px;transition:opacity .25s;font-size:14px}
+#cb.off{opacity:0;pointer-events:none}
+#msg{position:absolute;top:72px;left:50%;transform:translateX(-50%);max-width:90vw;background:#000c;padding:8px 14px;border-radius:6px;font-size:15px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" tabindex="0" aria-label="360 degree video: drag to look around"></canvas>
+  <video id="video" muted playsinline preload="auto"></video>
+  <div id="bar" hidden>
+    <input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position">
+    <div id="row">
+      <button id="play">Play</button><span id="time">0:00 / 0:00</span>
+      <button id="gyro" aria-pressed="false" hidden>Motion</button>
+      <button id="center">Recenter</button>
+      <button id="card" hidden>Cardboard</button>
+      <button id="quality" hidden></button>
+      <button id="full">Full screen</button>
+    </div>
+  </div>
+  <div id="cb" hidden><button id="cbx">Exit</button><button id="cbr">Recenter</button><span>Lenses</span><button id="cbm" aria-label="Move lenses closer">−</button><span id="cbv"></span><button id="cbp" aria-label="Move lenses apart">+</button></div>
+  <div id="start">
+    <h1>IAMF Player</h1>
+    <p id="intro">360° video with spatial audio. Use headphones: sounds stay in place while you look around.</p>
+    <div><button class="main" id="go">Start</button><button id="goCard" hidden>Start in Cardboard</button></div>
+  </div>
+  <div id="msg" role="status" hidden></div>
+</div>
+<script src="omnitone.min.js"></script>
+<script src="sh.js"></script>
+<script src="player.js"></script>
+</body>
+</html>

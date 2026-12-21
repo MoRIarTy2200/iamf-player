@@ -1,0 +1,4 @@
+* text=auto
+*.command text eol=lf
+*.pl text eol=lf
+*.exe binary

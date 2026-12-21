@@ -1,0 +1,9 @@
+# Your videos and audio stay on your computer
+media/*
+!media/README.md
+certs/
+__pycache__/
+bin/
+obj/
+.DS_Store
+._*
