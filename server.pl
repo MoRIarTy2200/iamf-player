@@ -5,7 +5,7 @@ my ($port, $open) = (8360, 1);
 for (@ARGV) { if (/^\d+$/) { $port = $_ } elsif ($_ eq '--no-browser') { $open = 0 } }
 my $base = $FindBin::RealBin; my $url = "http://localhost:$port";
 my %type = (html => 'text/html; charset=utf-8', js => 'text/javascript; charset=utf-8', mp4 => 'video/mp4',
-            wav => 'audio/wav');
+            wav => 'audio/wav', bin => 'application/octet-stream');
 sub browser { return unless $open; system('open', '-a', 'Google Chrome', $url) == 0 or system('open', $url); }
 my $srv = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 64, ReuseAddr => 1);
 if (!$srv) { print "\n  Port $port is already in use: the player may already be running.\n\n"; browser(); exit 1; }

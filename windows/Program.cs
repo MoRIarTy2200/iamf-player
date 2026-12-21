@@ -18,7 +18,7 @@ static class Program {
   static string root;
   static readonly Dictionary<string, string> Types = new Dictionary<string, string> {
     { ".html", "text/html; charset=utf-8" }, { ".js", "text/javascript; charset=utf-8" }, { ".mp4", "video/mp4" },
-    { ".wav", "audio/wav" } };
+    { ".wav", "audio/wav" }, { ".bin", "application/octet-stream" } };
 
   static int Main(string[] args) {
     int port = 8360; bool open = true, phones = true;

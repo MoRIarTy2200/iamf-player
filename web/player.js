@@ -1,6 +1,6 @@
 'use strict';
 // Media files: fixed names, all in the media/ folder next to the launchers.
-const FILES = { full: 'media/video.mp4', mobile: 'media/video-mobile.mp4', ambi: 'media/ambisonic.wav', head: 'media/headlocked.wav' };
+const FILES = { full: 'media/video.mp4', mobile: 'media/video-mobile.mp4', ambi: 'media/ambisonic.wav', head: 'media/headlocked.wav', opus: 'media/audio-mobile.bin' };
 const CHUNK = 48000;                                     // samples per chunk (about 1 s)
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -174,12 +174,52 @@ async function readWav(w, frame, frames) {
   return out;
 }
 
-let RATE = 48000, wavA, wavH;
+// Compressed audio for phones: Opus packets of 20 ms in a row, all of the same size, with every channel coded on
+// its own (ambisonic first, then head-locked). Made by unpack.py; if anything is wrong the WAV files are used.
+const OP = { frame: 960, delay: 312, preroll: 8 };       // samples per packet, encoder delay, packets the decoder needs to settle
+async function openOpus() {
+  if (!('AudioDecoder' in window)) return null;
+  const res = await fetch(FILES.opus, { method: 'HEAD' }); if (!res.ok) return null;
+  const channels = wavA.channels + (wavH ? 2 : 0), packet = 240 * channels, packets = +res.headers.get('Content-Length') / packet;
+  const frames = Math.round(wavA.frames * 48000 / wavA.rate);
+  if (!Number.isInteger(packets) || Math.abs(packets - (frames + OP.delay) / OP.frame) > 3) return null;
+  const head = new Uint8Array(21 + channels), v = new DataView(head.buffer);
+  head.set([...'OpusHead'].map(c => c.charCodeAt())); head[8] = 1; head[9] = channels; v.setUint32(12, 48000, true);
+  head[18] = 255; head[19] = channels; for (let i = 0; i < channels; i++) head[21 + i] = i;
+  const o = { channels, packet, packets, frames, config: { codec: 'opus', sampleRate: 48000, numberOfChannels: channels, description: head } };
+  try { if (!(await AudioDecoder.isConfigSupported(o.config)).supported) return null; await readOpus(o, 0, OP.frame); } catch { return null; }
+  return o;
+}
+async function readOpus(o, frame, frames) {
+  const start = frame + OP.delay, p0 = Math.max(0, Math.floor(start / OP.frame) - OP.preroll), p1 = Math.min(o.packets, Math.ceil((start + frames) / OP.frame));
+  const res = await fetch(FILES.opus, { headers: { Range: `bytes=${p0 * o.packet}-${p1 * o.packet - 1}` } });
+  if (res.status !== 206) throw Error('Range request failed');
+  const data = new Uint8Array(await res.arrayBuffer()), A = wavA.channels, ambi = new Float32Array(frames * A), hl = wavH ? new Float32Array(frames * 2) : null;
+  let at = p0 * OP.frame - start, plane = new Float32Array(OP.frame), failed = null;      // position of the decoded audio inside this chunk
+  const dec = new AudioDecoder({ error: e => failed = e, output: a => {
+    const n = a.numberOfFrames, from = Math.max(0, -at), to = Math.min(n, frames - at);
+    if (plane.length < n) plane = new Float32Array(n);
+    if (to > from) for (let c = 0; c < o.channels; c++) {
+      a.copyTo(plane, { planeIndex: c, format: 'f32-planar' });
+      const out = c < A ? ambi : hl, w = c < A ? A : 2, k = c < A ? c : c - A;
+      for (let i = from; i < to; i++) out[(at + i) * w + k] = plane[i];
+    }
+    at += n; a.close();
+  } });
+  dec.configure(o.config);
+  for (let i = 0; i < p1 - p0; i++) dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: i * 20000, duration: 20000, data: data.subarray(i * o.packet, (i + 1) * o.packet) }));
+  await dec.flush(); if (failed) throw failed;
+  dec.close();
+  if (at !== p1 * OP.frame - start) throw Error('Unexpected audio length');
+  return { ambi, hl };
+}
+
+let RATE = 48000, wavA, wavH, opus = null;
 let ctx, node, renderer, gen = 0, total = 0, rep = { pos: 0, time: 0 }, sent = new Set(), loading = new Set();
 async function initAudio() {
   ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'playback' });
   const resumed = ctx.resume();
-  total = wavA.frames;
+  total = opus ? opus.frames : wavA.frames;
   await ctx.audioWorklet.addModule('audio-worklet.js');
   const n = new AudioWorkletNode(ctx, 'player-360', { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [16, 2],
     processorOptions: { chunk: CHUNK, total, order: Math.sqrt(wavA.channels) - 1 } });
@@ -203,7 +243,7 @@ async function load(idx) {
       const d = await readWav(w, f, have); if (have === n) return d;
       const full = new Float32Array(n * w.channels); full.set(d); return full;
     };
-    const [ambi, hl] = await Promise.all([part(wavA), wavH ? part(wavH) : null]);
+    const { ambi, hl } = opus ? await readOpus(opus, f, n) : await Promise.all([part(wavA), wavH ? part(wavH) : null]).then(([ambi, hl]) => ({ ambi, hl }));
     if (g !== gen) return;
     sent.add(idx); node.port.postMessage({ type: 'data', gen: g, idx, ambi, hl }, hl ? [ambi.buffer, hl.buffer] : [ambi.buffer]);
   } catch (e) { if (g === gen) await new Promise(r => setTimeout(r, 500)); }
@@ -385,17 +425,19 @@ $('go').onclick = () => begin(false); $('goCard').onclick = () => begin(true);
     if (wavH && wavH.rate !== wavA.rate) throw Error('The two WAV files must have the same sample rate.');
   } catch (e) { return say(e.message, 0); }
   RATE = wavA.rate;
-  if (touch && !has.mobile) {                              // the server may still be making the copy for phones
+  if (touch) {                                             // the server may still be making the copies for phones
     const there = async u => (await fetch(u, { method: 'HEAD' })).ok;
-    for (let wait = 0; ; wait++) {
-      const busy = await there('media/part-video-mobile.mp4').catch(() => true);
-      if (has.mobile = await there(FILES.mobile).catch(() => false)) break;
-      if (!busy && wait > 1) break;
-      if (busy) say('Preparing a lighter copy of the video for phones. This page continues by itself when it is ready.', 0);
+    for (let idle = 0; ;) {
+      const busy = (await Promise.all(['media/part-video-mobile.mp4', 'media/part-audio-mobile.bin'].map(u => there(u).catch(() => true)))).some(Boolean);
+      const audio = await there(FILES.opus).catch(() => false); has.mobile = await there(FILES.mobile).catch(() => false);
+      if (audio && has.mobile || !busy && ++idle > 2) break;
+      if (busy) { idle = 0; say('Preparing a lighter copy for phones. This page continues by itself when it is ready.', 0); }
       await new Promise(r => setTimeout(r, busy ? 3000 : 700));
     }
     say('');
   }
+  if (touch || q.has('mobile')) opus = await openOpus().catch(() => null);
+  if (opus) RATE = 48000;
   $('quality').hidden = !(has.full && has.mobile);
   setQuality(has.mobile && (touch || !has.full || q.has('mobile')) ? 'mobile' : 'full');
   $('go').disabled = $('goCard').disabled = false;

@@ -13,15 +13,30 @@ using System.Text.RegularExpressions;
 class Problem : Exception { public Problem(string m) : base(m) { } }
 
 static class Unpack {
-  const string Source = "iamf.mp4", Video = "video.mp4", Mobile = "video-mobile.mp4", Ambi = "ambisonic.wav", Head = "headlocked.wav", Stamp = "iamf-unpacked.txt";
+  const string Source = "iamf.mp4", Video = "video.mp4", Mobile = "video-mobile.mp4", Ambi = "ambisonic.wav", Head = "headlocked.wav", Stamp = "iamf-unpacked.txt",
+    Audio = "audio-mobile.bin", AudioStamp = "audio-mobile.txt";   // compressed audio for phones, and which WAV files it came from
   static string media;
   static string P(string n) { return Path.Combine(media, n); }
 
   public static void Prepare(string folder) {
     media = folder;
-    Guard("Problem with the media folder: ", () => { File.Delete(P("part-" + Mobile)); Run(); });   // the part file may be left over from an interrupted start
+    Guard("Problem with the media folder: ", () => {
+      File.Delete(P("part-" + Mobile)); File.Delete(P("part-" + Audio));   // left over from an interrupted start
+      Run();
+    });
+    // An old compressed copy must not be played instead of new WAV files.
+    Guard("Problem with the media folder: ", () => { if (File.Exists(P(Audio)) && !AudioIsCurrent()) File.Delete(P(Audio)); });
   }
-  public static void PrepareMobile() { Guard("The copy for phones could not be made: ", MakeMobile); }
+  public static void PrepareMobile() {
+    try { string o; Tool("ffmpeg", "-version", true, out o); Tool("ffprobe", "-version", true, out o); }
+    catch (Problem) {
+      if (!File.Exists(P(Mobile)) || !File.Exists(P(Audio)))
+        Console.WriteLine("  FFmpeg is not installed: phones may load slowly, or fail with videos wider than 4096 pixels.\n");
+      return;
+    }
+    Guard("The copy for phones could not be made: ", MakeAudio);
+    Guard("The copy for phones could not be made: ", MakeMobile);
+  }
   static void Guard(string what, Action work) {
     try { work(); }
     catch (Problem e) { Console.WriteLine("\n  " + what + e.Message); }
@@ -161,14 +176,37 @@ static class Unpack {
     Console.WriteLine("  Done: " + mix.Ambi.Count + " ambisonic channels" + (head ? " + head-locked stereo." : "."));
   }
 
+  static int Probe(string name, string stream, string entry) {
+    string o; int v; Tool("ffprobe", "-v error -select_streams " + stream + " -show_entries stream=" + entry + " -of default=nk=1:nw=1 " + name, true, out o);
+    return int.TryParse(o.Trim().Split('\n')[0].Trim(), out v) ? v : 0;
+  }
+
+  // Identifies the current WAV files, so that a new export is noticed.
+  static string AudioSource() {
+    return string.Join(" ", new[] { Ambi, Head }.Where(n => File.Exists(P(n))).Select(n => n + ":" + new FileInfo(P(n)).Length + ":" + new DateTimeOffset(File.GetLastWriteTimeUtc(P(n))).ToUnixTimeSeconds()));
+  }
+  static bool AudioIsCurrent() { return File.Exists(P(Audio)) && File.Exists(P(AudioStamp)) && File.ReadAllText(P(AudioStamp)).Trim() == AudioSource(); }
+
+  // Opus copy for phones: see make_audio in unpack.py for the format.
+  static void MakeAudio() {
+    if (!File.Exists(P(Ambi)) || AudioIsCurrent()) return;
+    int n = Probe(Ambi, "a:0", "channels"); if (n != 4 && n != 9 && n != 16) return;
+    Console.WriteLine("  Preparing a compressed copy of the audio for phones...\n");
+    string source = AudioSource(), part = "part-" + Audio; bool head = File.Exists(P(Head));
+    string f = "[0:a]channelmap=map=" + string.Join("|", Enumerable.Range(0, n)) + ":channel_layout=0x" + ((1 << n) - 1).ToString("x") +
+      (head ? "[a];[1:a]apad[h];[a][h]amerge=inputs=2,aresample=48000[o]" : ",aresample=48000[o]");
+    try {
+      FFmpeg("-i " + Ambi + (head ? " -i " + Head : "") + " -filter_complex " + f + " -map [o] -c:a libopus -mapping_family 255 -b:a " + 96000 * (n + (head ? 2 : 0)) +
+        " -vbr off -frame_duration 20 -application audio -f data " + part, true);
+      File.Delete(P(Audio)); File.Move(P(part), P(Audio)); File.WriteAllText(P(AudioStamp), source + "\n");
+    } finally { File.Delete(P(part)); }
+  }
+
   // Phones cannot play videos wider than 4096 pixels: makes a smaller copy if it is needed and missing.
   // The page looks for the "part-" name to know that the copy is on its way.
   static void MakeMobile() {
     if (File.Exists(P(Mobile)) || !File.Exists(P(Video))) return;
-    string w; int width;
-    try { Tool("ffprobe", "-v error -select_streams v:0 -show_entries stream=width -of default=nk=1:nw=1 " + Video, true, out w); }
-    catch (Problem) { Console.WriteLine("  Without FFmpeg, phones may not be able to play videos wider than 4096 pixels.\n"); return; }
-    if (!int.TryParse(w.Trim().Split('\n')[0].Trim(), out width) || width <= 4096) return;
+    if (Probe(Video, "v:0", "width") <= 4096) return;
     Console.WriteLine("  Preparing media/" + Mobile + ", a lighter copy for phones. It can take several minutes.\n  You can already watch on this computer...\n");
     string part = "part-" + Mobile;
     try {

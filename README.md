@@ -37,7 +37,7 @@ Phones on the same Wi-Fi can connect by default, with motion sensors and a Cardb
 2. In Chrome on the phone, open the `https://...:8443` address shown in the player window.
 3. Chrome warns about the self-signed certificate: Advanced > Proceed. If Windows Firewall asks, allow access on private networks.
 
-If the video keeps stopping to load, use 5 GHz Wi-Fi or connect the computer to the router with a cable: with a 3rd order mix, a phone needs about 40 Mbps.
+If the video keeps stopping to load, use 5 GHz Wi-Fi or connect the computer to the router with a cable: a phone needs about 15 Mbps, or 40 without the copies described in [Lighter copies for phones](#lighter-copies-for-phones).
 
 If your network is too slow or blocks connections between devices, use USB: enable USB debugging, install `adb`, connect the phone, start the player on a Mac or Linux computer and open `http://localhost:8360` on the phone.
 
@@ -62,13 +62,16 @@ These need no FFmpeg. Files you put here yourself are never overwritten: if `vid
 | `video.mp4` | yes | Equirectangular 360° video, 2:1, mono (not stereoscopic). Its own audio is ignored. |
 | `ambisonic.wav` | yes | AmbiX mix (ACN/SN3D): 4, 9 or 16 channels (1st, 2nd or 3rd order). |
 | `headlocked.wav` | no | Stereo mix that does not turn with the head. Same sample rate as `ambisonic.wav`. |
-| `video-mobile.mp4` | no | Lighter copy of the video, used on phones and tablets. |
+| `video-mobile.mp4` | no | Lighter copy of the video, used on phones and tablets. Made automatically if needed. |
 
 All files must start at the same instant. WAV files can be 16, 24 or 32-bit PCM, or 32-bit float. H.264 video works almost everywhere; HEVC depends on the browser and hardware.
 
-### Lighter copy for phones
+### Lighter copies for phones
 
-Phones cannot play videos wider than 4096 pixels, such as 8K. If yours is wider and `video-mobile.mp4` is missing, the player makes it in the background with FFmpeg, at about 15 Mbps. It can take several minutes; phones wait for it, while the computer can already play. If you put a different `video.mp4` there yourself, delete the old copy.
+The player makes these by itself, in the background, with FFmpeg. Phones wait for them, while the computer can already play the originals.
+
+- `audio-mobile.bin`: the two WAV files compressed with Opus, about 2 Mbps instead of 21 for a 3rd order mix. Every channel is coded on its own, so directions are preserved. It is made again when the WAV files change (`audio-mobile.txt` keeps track of that).
+- `video-mobile.mp4`: only if the video is wider than 4096 pixels, such as 8K, which phones cannot play. About 15 Mbps; it can take several minutes. If you put a different `video.mp4` there yourself, delete the old copy.
 
 ## How it works
 

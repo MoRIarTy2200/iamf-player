@@ -14,7 +14,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(BASE, "web")
 HTTP_PORT, HTTPS_PORT = 8360, 8443
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mp4": "video/mp4",
-         ".wav": "audio/wav"}
+         ".wav": "audio/wav", ".bin": "application/octet-stream"}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

@@ -5,6 +5,7 @@ windows/Unpack.cs does the same for the Windows program: keep the two in step.
 import hashlib, os, re, shutil, subprocess, sys
 
 SOURCE, VIDEO, MOBILE, AMBI, HEAD = "iamf.mp4", "video.mp4", "video-mobile.mp4", "ambisonic.wav", "headlocked.wav"
+AUDIO, AUDIO_STAMP = "audio-mobile.bin", "audio-mobile.txt"   # compressed audio for phones, and which WAV files it came from
 STAMP = "iamf-unpacked.txt"      # which source the files came from, and their sizes
 
 
@@ -129,14 +130,55 @@ def unpack(media):
     print(f"  Done: {len(ambi)} ambisonic channels" + (" + head-locked stereo." if head is not None else "."))
 
 
+def probe(media, name, stream, entry):
+    r = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", stream, "-show_entries", "stream=" + entry, "-of", "default=nk=1:nw=1", name], cwd=media, capture_output=True, text=True)
+    return int(r.stdout.split()[0]) if r.stdout.split() else 0
+
+
+def audio_source(media):
+    """Identifies the current WAV files, so that a new export is noticed."""
+    names = [n for n in (AMBI, HEAD) if os.path.exists(os.path.join(media, n))]
+    return " ".join(f"{n}:{os.path.getsize(os.path.join(media, n))}:{int(os.path.getmtime(os.path.join(media, n)))}" for n in names)
+
+
+def audio_is_current(media):
+    try:
+        with open(os.path.join(media, AUDIO_STAMP)) as f: return os.path.exists(os.path.join(media, AUDIO)) and f.read().strip() == audio_source(media)
+    except OSError: return False
+
+
+def make_audio(media):
+    """Phones on slow Wi-Fi cannot keep up with uncompressed audio: makes an Opus copy, about ten times smaller.
+
+    Every channel is coded on its own (mapping family 255) at a constant 96 kbps, so the channels stay aligned
+    and every 20 ms packet has the same size: 240 bytes per channel. The file is just the packets in a row,
+    and web/player.js finds any instant with a multiplication.
+    """
+    path = lambda n: os.path.join(media, n)
+    if not os.path.exists(path(AMBI)) or audio_is_current(media): return
+    n, part = probe(media, AMBI, "a:0", "channels"), "part-" + AUDIO
+    if n not in (4, 9, 16): return
+    print("  Preparing a compressed copy of the audio for phones...\n", flush=True)
+    source, head = audio_source(media), os.path.exists(path(HEAD))
+    # FFmpeg cannot merge channels without a layout, so they get an arbitrary one (a mask of the first n speakers):
+    # it overlaps with stereo, which makes amerge keep the input order.
+    f = "[0:a]channelmap=map=" + "|".join(map(str, range(n))) + f":channel_layout={hex((1 << n) - 1)}"
+    f += "[a];[1:a]apad[h];[a][h]amerge=inputs=2,aresample=48000[o]" if head else ",aresample=48000[o]"
+    try:
+        ffmpeg(media, ["-i", AMBI] + (["-i", HEAD] if head else []) + ["-filter_complex", f, "-map", "[o]", "-c:a", "libopus", "-mapping_family", "255",
+                       "-b:a", str(96000 * (n + 2 * head)), "-vbr", "off", "-frame_duration", "20", "-application", "audio", "-f", "data", part], background=True)
+        os.replace(path(part), path(AUDIO))
+        with open(path(AUDIO_STAMP), "w") as out: out.write(source + "\n")
+    finally:
+        if os.path.exists(path(part)): os.remove(path(part))
+
+
 def make_mobile(media):
     """Phones cannot play videos wider than 4096 pixels: makes a smaller copy if it is needed and missing."""
     path = lambda n: os.path.join(media, n)
     part = "part-" + MOBILE              # the page looks for this name to know that the copy is on its way
     if os.path.exists(path(MOBILE)) or not os.path.exists(path(VIDEO)): return
-    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"): return print("  Without FFmpeg, phones may not be able to play videos wider than 4096 pixels.\n", flush=True)
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "default=nk=1:nw=1", VIDEO], cwd=media, capture_output=True, text=True)
-    if not r.stdout.split() or int(r.stdout.split()[0]) <= 4096: return
+    if probe(media, VIDEO, "v:0", "width") <= 4096: return
     print(f"  Preparing media/{MOBILE}, a lighter copy for phones. You can already watch on this computer...\n", flush=True)
     size = r"=w=min(4096\,iw):h=min(2048\,ih)"
     ways = [([], "scale" + size + ",format=yuv420p", ["libx264", "-preset", "fast", "-crf", "21", "-maxrate", "15M"])]
@@ -158,12 +200,19 @@ def make_mobile(media):
 
 
 def prepare(media):
-    part = os.path.join(media, "part-" + MOBILE)
-    if os.path.exists(part): os.remove(part)         # left over from an interrupted start
+    for n in (MOBILE, AUDIO):                        # left over from an interrupted start
+        if os.path.exists(os.path.join(media, "part-" + n)): os.remove(os.path.join(media, "part-" + n))
     try: unpack(media)
     except Problem as e: print(f"\n  Problem with the media folder: {e}")
+    # An old compressed copy must not be played instead of new WAV files.
+    if os.path.exists(os.path.join(media, AUDIO)) and not audio_is_current(media): os.remove(os.path.join(media, AUDIO))
 
 
 def prepare_mobile(media):
-    try: make_mobile(media)
-    except (Problem, OSError) as e: print(f"  The copy for phones could not be made: {e}\n", flush=True)
+    if not shutil.which("ffprobe") or not shutil.which("ffmpeg"):
+        if not all(os.path.exists(os.path.join(media, n)) for n in (MOBILE, AUDIO)):
+            print("  FFmpeg is not installed: phones may load slowly, or fail with videos wider than 4096 pixels.\n", flush=True)
+        return
+    for make in (make_audio, make_mobile):
+        try: make(media)
+        except (Problem, OSError) as e: print(f"  The copy for phones could not be made: {e}\n", flush=True)
