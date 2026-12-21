@@ -172,7 +172,7 @@ static class Unpack {
     Console.WriteLine("  Preparing media/" + Mobile + ", a lighter copy for phones. It can take several minutes.\n  You can already watch on this computer...\n");
     string part = "part-" + Mobile;
     try {
-      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 19 -maxrate 50M -bufsize 60M -g 25 -write_tmcd 0 -movflags +faststart " + part, true);
+      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 21 -maxrate 15M -bufsize 30M -g 50 -write_tmcd 0 -movflags +faststart " + part, true);
       var ours = new HashSet<string>(); ReadStamp(new HashSet<string>(), ours);
       if (ours.Contains(Video)) File.AppendAllText(P(Stamp), Mobile + " " + new FileInfo(P(part)).Length + "\n");
       File.Move(P(part), P(Mobile));

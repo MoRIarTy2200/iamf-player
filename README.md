@@ -37,7 +37,9 @@ Phones on the same Wi-Fi can connect by default, with motion sensors and a Cardb
 2. In Chrome on the phone, open the `https://...:8443` address shown in the player window.
 3. Chrome warns about the self-signed certificate: Advanced > Proceed. If Windows Firewall asks, allow access on private networks.
 
-If your network blocks connections between devices, use USB: enable USB debugging, install `adb`, connect the phone, start the player on a Mac or Linux computer and open `http://localhost:8360` on the phone.
+If the video keeps stopping to load, use 5 GHz Wi-Fi or connect the computer to the router with a cable: with a 3rd order mix, a phone needs about 40 Mbps.
+
+If your network is too slow or blocks connections between devices, use USB: enable USB debugging, install `adb`, connect the phone, start the player on a Mac or Linux computer and open `http://localhost:8360` on the phone.
 
 **While the player runs, anyone on the same network can open it, without a password.** To keep it on your computer only, start it with `--local`: `./start-mac.command --local`, `start-windows.exe --local` or `python3 server.py --local`.
 
@@ -66,7 +68,7 @@ All files must start at the same instant. WAV files can be 16, 24 or 32-bit PCM,
 
 ### Lighter copy for phones
 
-Phones cannot play videos wider than 4096 pixels, such as 8K. If yours is wider and `video-mobile.mp4` is missing, the player makes it in the background with FFmpeg. It can take several minutes; phones wait for it, while the computer can already play. If you put a different `video.mp4` there yourself, delete the old copy.
+Phones cannot play videos wider than 4096 pixels, such as 8K. If yours is wider and `video-mobile.mp4` is missing, the player makes it in the background with FFmpeg, at about 15 Mbps. It can take several minutes; phones wait for it, while the computer can already play. If you put a different `video.mp4` there yourself, delete the old copy.
 
 ## How it works
 

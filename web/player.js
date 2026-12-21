@@ -1,11 +1,12 @@
 'use strict';
 // Media files: fixed names, all in the media/ folder next to the launchers.
 const FILES = { full: 'media/video.mp4', mobile: 'media/video-mobile.mp4', ambi: 'media/ambisonic.wav', head: 'media/headlocked.wav' };
-const CHUNK = 48000, AHEAD = 10;                         // samples per chunk, chunks buffered ahead
+const CHUNK = 48000;                                     // samples per chunk (about 1 s)
 const q = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
 const canvas = $('view'), video = $('video'), bar = $('bar');
 const touch = matchMedia('(pointer:coarse)').matches;
+const AHEAD = touch ? 30 : 10;                           // chunks buffered ahead: more on phones, to ride out slow Wi-Fi
 const S = { yaw: 0, pitch: 0, fov: 80, gyro: false, card: false, dev: null, devYaw: 0, ipd: +localStorage.ipd || 62,
   want: false, running: false, quality: 'full', drift: 0, hardSyncs: 0, frames: 0 };
 
@@ -208,10 +209,19 @@ async function load(idx) {
   } catch (e) { if (g === gen) await new Promise(r => setTimeout(r, 500)); }
   finally { if (g === gen) loading.delete(idx); }
 }
+function videoAhead() {
+  const t = video.currentTime, r = video.buffered;
+  for (let i = 0; i < r.length; i++) if (r.start(i) <= t + 0.1 && r.end(i) > t) return r.end(i) >= video.duration - 0.1 ? Infinity : r.end(i) - t;
+  return 0;
+}
 function pump() {
   if (!node) return;
   const a = Math.floor(rep.pos / CHUNK), b = Math.min(a + AHEAD, Math.ceil(total / CHUNK) - 1);
-  for (let i = a; i <= b && loading.size < 3; i++) if (!sent.has(i) && !loading.has(i)) load(i);
+  // The first few seconds come first. Beyond those, the picture has priority: fill the rest one chunk at a time,
+  // and only while the video has enough data, or on slow Wi-Fi the audio would starve it.
+  let next = a; while (sent.has(next)) next++;
+  const slots = next - a < 4 ? 2 : videoAhead() > 1.5 ? 1 : 0;
+  for (let i = next; i <= b && loading.size < slots; i++) if (!sent.has(i) && !loading.has(i)) load(i);
 }
 setInterval(pump, 100);
 const audioReady = () => { const a = Math.floor(rep.pos / CHUNK), z = Math.ceil(total / CHUNK) - 1; return sent.has(a) && (a >= z || sent.has(a + 1)); };

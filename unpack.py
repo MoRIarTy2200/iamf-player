@@ -139,14 +139,14 @@ def make_mobile(media):
     if not r.stdout.split() or int(r.stdout.split()[0]) <= 4096: return
     print(f"  Preparing media/{MOBILE}, a lighter copy for phones. You can already watch on this computer...\n", flush=True)
     size = r"=w=min(4096\,iw):h=min(2048\,ih)"
-    ways = [([], "scale" + size + ",format=yuv420p", ["libx264", "-preset", "fast", "-crf", "19"])]
+    ways = [([], "scale" + size + ",format=yuv420p", ["libx264", "-preset", "fast", "-crf", "21", "-maxrate", "15M"])]
     if sys.platform == "darwin":        # all on the GPU: much faster
-        ways.insert(0, (["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"], "scale_vt" + size, ["h264_videotoolbox", "-profile:v", "high", "-b:v", "40M"]))
+        ways.insert(0, (["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"], "scale_vt" + size, ["h264_videotoolbox", "-profile:v", "high", "-b:v", "15M", "-maxrate", "20M"]))
     try:
         for i, (decode, scale, encode) in enumerate(ways):
             try:
                 ffmpeg(media, decode + ["-i", VIDEO, "-map", "0:v:0", "-an", "-vf", scale, "-c:v"] + encode +
-                       ["-maxrate", "50M", "-bufsize", "60M", "-g", "25", "-write_tmcd", "0", "-movflags", "+faststart", part], background=True); break
+                       ["-bufsize", "30M", "-g", "50", "-write_tmcd", "0", "-movflags", "+faststart", part], background=True); break
             except Problem:
                 if i == len(ways) - 1: raise
         if VIDEO in read_stamp(media)[2]:
