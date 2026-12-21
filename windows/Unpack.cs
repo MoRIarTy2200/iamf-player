@@ -210,7 +210,10 @@ static class Unpack {
     Console.WriteLine("  Preparing media/" + Mobile + ", a lighter copy for phones. It can take several minutes.\n  You can already watch on this computer...\n");
     string part = "part-" + Mobile;
     try {
-      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 21 -maxrate 15M -bufsize 30M -g 50 -write_tmcd 0 -movflags +faststart " + part, true);
+      // H.265 first: at about 4 Mbps it looks like H.264 at 14, and 2.4 GHz Wi-Fi can carry it. H.264 is for FFmpeg builds without x265.
+      string before = "-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v ", after = " -g 50 -write_tmcd 0 -movflags +faststart " + part;
+      try { FFmpeg(before + "libx265 -preset medium -x265-params log-level=error -b:v 3500k -maxrate 4500k -bufsize 9M -tag:v hvc1" + after, true); }
+      catch (Problem) { FFmpeg(before + "libx264 -preset fast -crf 21 -maxrate 15M -bufsize 30M" + after, true); }
       var ours = new HashSet<string>(); ReadStamp(new HashSet<string>(), ours);
       if (ours.Contains(Video)) File.AppendAllText(P(Stamp), Mobile + " " + new FileInfo(P(part)).Length + "\n");
       File.Move(P(part), P(Mobile));

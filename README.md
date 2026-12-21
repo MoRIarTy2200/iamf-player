@@ -37,7 +37,7 @@ Phones on the same Wi-Fi can connect by default, with motion sensors and a Cardb
 2. In Chrome on the phone, open the `https://...:8443` address shown in the player window.
 3. Chrome warns about the self-signed certificate: Advanced > Proceed. If Windows Firewall asks, allow access on private networks.
 
-If the video keeps stopping to load, use 5 GHz Wi-Fi or connect the computer to the router with a cable: a phone needs about 15 Mbps, or 40 without the copies described in [Lighter copies for phones](#lighter-copies-for-phones).
+If the video keeps stopping to load, use 5 GHz Wi-Fi or connect the computer to the router with a cable: a phone needs about 6 Mbps, or 40 without the copies described in [Lighter copies for phones](#lighter-copies-for-phones).
 
 If your network is too slow or blocks connections between devices, use USB: enable USB debugging, install `adb`, connect the phone, start the player on a Mac or Linux computer and open `http://localhost:8360` on the phone.
 
@@ -71,7 +71,7 @@ All files must start at the same instant. WAV files can be 16, 24 or 32-bit PCM,
 The player makes these by itself, in the background, with FFmpeg. Phones wait for them, while the computer can already play the originals.
 
 - `audio-mobile.bin`: the two WAV files compressed with Opus, about 2 Mbps instead of 21 for a 3rd order mix. Every channel is coded on its own, so directions are preserved. It is made again when the WAV files change (`audio-mobile.txt` keeps track of that).
-- `video-mobile.mp4`: only if the video is wider than 4096 pixels, such as 8K, which phones cannot play. About 15 Mbps; it can take several minutes. If you put a different `video.mp4` there yourself, delete the old copy.
+- `video-mobile.mp4`: only if the video is wider than 4096 pixels, such as 8K, which phones cannot play. H.265 at about 4 Mbps, or H.264 at about 15 if your FFmpeg has no x265 encoder; it can take several minutes. If a phone cannot play H.265, put your own H.264 file there with this name. Delete the old copy if you replace `video.mp4` yourself, or to update one made by an older version.
 
 ## How it works
 

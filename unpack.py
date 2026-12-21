@@ -181,14 +181,18 @@ def make_mobile(media):
     if probe(media, VIDEO, "v:0", "width") <= 4096: return
     print(f"  Preparing media/{MOBILE}, a lighter copy for phones. You can already watch on this computer...\n", flush=True)
     size = r"=w=min(4096\,iw):h=min(2048\,ih)"
-    ways = [([], "scale" + size + ",format=yuv420p", ["libx264", "-preset", "fast", "-crf", "21", "-maxrate", "15M"])]
+    # H.265 first: at about 4 Mbps it looks like H.264 at 14, and 2.4 GHz Wi-Fi can carry it. H.264 is for FFmpeg builds without x265.
+    fit = "scale" + size + ",format=yuv420p"
+    ways = [(["-hwaccel", "videotoolbox"] if sys.platform == "darwin" else [], fit,
+             ["libx265", "-preset", "medium", "-x265-params", "log-level=error", "-b:v", "3500k", "-maxrate", "4500k", "-bufsize", "9M", "-tag:v", "hvc1"]),
+            ([], fit, ["libx264", "-preset", "fast", "-crf", "21", "-maxrate", "15M", "-bufsize", "30M"])]
     if sys.platform == "darwin":        # all on the GPU: much faster
-        ways.insert(0, (["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"], "scale_vt" + size, ["h264_videotoolbox", "-profile:v", "high", "-b:v", "15M", "-maxrate", "20M"]))
+        ways.insert(1, (["-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"], "scale_vt" + size, ["h264_videotoolbox", "-profile:v", "high", "-b:v", "15M", "-maxrate", "20M", "-bufsize", "30M"]))
     try:
         for i, (decode, scale, encode) in enumerate(ways):
             try:
                 ffmpeg(media, decode + ["-i", VIDEO, "-map", "0:v:0", "-an", "-vf", scale, "-c:v"] + encode +
-                       ["-bufsize", "30M", "-g", "50", "-write_tmcd", "0", "-movflags", "+faststart", part], background=True); break
+                       ["-g", "50", "-write_tmcd", "0", "-movflags", "+faststart", part], background=True); break
             except Problem:
                 if i == len(ways) - 1: raise
         if VIDEO in read_stamp(media)[2]:

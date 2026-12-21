@@ -217,7 +217,8 @@ async function readOpus(o, frame, frames) {
 let RATE = 48000, wavA, wavH, opus = null;
 let ctx, node, renderer, gen = 0, total = 0, rep = { pos: 0, time: 0 }, sent = new Set(), loading = new Set();
 async function initAudio() {
-  ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'playback' });
+  // On Android 'playback' can queue up over a second of sound: the picture cannot follow it, and neither can head turns.
+  ctx = new AudioContext({ sampleRate: RATE, latencyHint: touch ? 0.04 : 'playback' });
   const resumed = ctx.resume();
   total = opus ? opus.frames : wavA.frames;
   await ctx.audioWorklet.addModule('audio-worklet.js');
@@ -295,7 +296,7 @@ async function play() {
   }
   say('');
   // Sound reaches the ears after the output latency (long on Bluetooth): start the picture that much later.
-  node.port.postMessage({ type: 'play' });
+  node.port.postMessage({ type: 'play', frame: Math.round(video.currentTime * RATE) });
   await new Promise(r => setTimeout(r, Math.max(0, (ctx.outputLatency || ctx.baseLatency || 0) * 1000 - 30)));
   if (t !== ticket) return;
   try { await video.play(); } catch (e) { if (t === ticket) { pause(); say('The video does not start: ' + e.message); } return; }
@@ -312,8 +313,15 @@ function seek(sec) {
   video.currentTime = sec; pump();
   if (go) play();
 }
-video.addEventListener('waiting', () => { if (S.running && !video.seeking) { halt(); seekToAudio(); } });
-// If the video runs out of data, stop the audio too and restart them together.
+// If the video runs out of data, stop the audio too and restart them together. Phones also report "waiting" for an
+// instant after every seek, so check again shortly after: stopping for those would cause a stutter.
+let waitT;
+function stalled() {
+  if (!S.running || video.readyState >= 3) return;
+  if (video.seeking) { waitT = setTimeout(stalled, 100); return; }
+  halt(); seekToAudio();
+}
+video.addEventListener('waiting', () => { clearTimeout(waitT); waitT = setTimeout(stalled, 120); });
 function seekToAudio() { S.want = true; play(); }
 video.addEventListener('ended', pause);
 let lock;

@@ -15,7 +15,11 @@ class Player extends AudioWorkletProcessor {
       const m = e.data;
       if (m.type === 'data') { if (m.gen === this.gen) this.chunks.set(m.idx, m); }
       else if (m.type === 'rot') this.tgt.set(m.m);
-      else if (m.type === 'play') this.playing = true;
+      else if (m.type === 'play') {
+        // Restart from the picture: what was already on its way to the ears when the sound stopped is played again.
+        if (this.chunks.has(Math.floor(m.frame / this.N))) { this.pos = m.frame; this.gain = 0; this.report(); }
+        this.playing = true;
+      }
       else if (m.type === 'pause') this.playing = false;
       else if (m.type === 'seek') { this.pos = m.frame; this.gen = m.gen; this.chunks.clear(); this.gain = 0; this.report(); }
     };
@@ -51,7 +55,7 @@ class Player extends AudioWorkletProcessor {
     }
     cur.set(nxt);
     if (++this.count % 8 === 0) {
-      const keep = Math.floor(this.pos / this.N) - 1;
+      const keep = Math.floor(this.pos / this.N) - 2;
       for (const i of this.chunks.keys()) if (i < keep) this.chunks.delete(i);
       this.report();
     }
