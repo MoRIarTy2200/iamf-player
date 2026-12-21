@@ -9,6 +9,9 @@ my %type = (html => 'text/html; charset=utf-8', js => 'text/javascript; charset=
 sub browser { return unless $open; system('open', '-a', 'Google Chrome', $url) == 0 or system('open', $url); }
 my $srv = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 64, ReuseAddr => 1);
 if (!$srv) { print "\n  Port $port is already in use: the player may already be running.\n\n"; browser(); exit 1; }
+if (-e "$base/media/iamf.mp4" && !(-e "$base/media/video.mp4" && -e "$base/media/ambisonic.wav")) {
+  print "\n  Unpacking media/iamf.mp4 needs Python 3 and FFmpeg. With Homebrew: brew install python ffmpeg\n";
+}
 $| = 1; print "\n  Player: $url\n\n  To stop: Ctrl+C or close this window.\n\n"; browser();
 $SIG{CHLD} = 'IGNORE'; $SIG{PIPE} = 'IGNORE';
 while (1) {

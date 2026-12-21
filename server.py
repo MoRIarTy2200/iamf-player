@@ -3,9 +3,14 @@
 
   --lan         also serve https on the local network, for a phone on the same Wi-Fi
   --usb         make it reachable from an Android phone connected with adb
+  --mobile      make media/video-mobile.mp4, a lighter copy of the video for phones
   --no-browser  do not open the browser
+
+If media/iamf.mp4 exists it is unpacked first (needs FFmpeg).
 """
 import http.server, os, re, socket, ssl, subprocess, sys, threading, webbrowser
+
+import unpack
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(BASE, "web")
@@ -84,7 +89,7 @@ def certificate(ip):
 
 def main():
     args, url = set(sys.argv[1:]), f"http://localhost:{HTTP_PORT}"
-    if args - {"--lan", "--usb", "--no-browser"}: sys.exit(__doc__)
+    if args - {"--lan", "--usb", "--mobile", "--no-browser"}: sys.exit(__doc__)
 
     def browser():
         if "--no-browser" in args: return
@@ -93,6 +98,8 @@ def main():
     try: local = Server(("127.0.0.1", HTTP_PORT), Handler)
     except OSError:
         print(f"\n  Port {HTTP_PORT} is already in use: the player may already be running.\n"); browser(); sys.exit(1)
+    try: unpack.prepare(os.path.join(BASE, "media"), "--mobile" in args)
+    except KeyboardInterrupt: sys.exit("\n  Interrupted.")
     threading.Thread(target=local.serve_forever, daemon=True).start()
     print(f"\n  This computer:  {url}")
     if "--lan" in args:

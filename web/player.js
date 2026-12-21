@@ -368,7 +368,8 @@ $('go').onclick = () => begin(false); $('goCard').onclick = () => begin(true);
     const there = async u => (await fetch(u, { method: 'HEAD' })).ok;
     [has.full, has.mobile, wavA, wavH] = await Promise.all([there(FILES.full), there(FILES.mobile), openWav(FILES.ambi), openWav(FILES.head)]);
     const missing = [...(has.full || has.mobile ? [] : [FILES.full]), ...(wavA ? [] : [FILES.ambi])];
-    if (missing.length) { $('intro').textContent = `Missing: ${missing.join(' and ')}. Copy your files into the media folder next to the launcher, with these exact names, then reload this page.`; return; }
+    if (missing.length && await there('media/iamf.mp4')) { $('intro').textContent = 'media/iamf.mp4 could not be unpacked. The reason is in the player window (the one with the address). Fix it, then start the player again.'; return; }
+    if (missing.length) { $('intro').textContent = `Missing: ${missing.join(' and ')}. Put iamf.mp4 (the output of your IAMF muxer) into the media folder next to the launcher and start the player again, or copy the separate files there with these exact names and reload this page.`; return; }
     if (![4, 9, 16].includes(wavA.channels)) throw Error(`${FILES.ambi} has ${wavA.channels} channels. It must have 4, 9 or 16 (AmbiX, 1st to 3rd order).`);
     if (wavH && wavH.channels !== 2) throw Error(`${FILES.head} has ${wavH.channels} channels. It must be stereo.`);
     if (wavH && wavH.rate !== wavA.rate) throw Error('The two WAV files must have the same sample rate.');

@@ -16,8 +16,8 @@ static class Program {
     { ".wav", "audio/wav" } };
 
   static int Main(string[] args) {
-    int port = 8360; bool open = true;
-    foreach (string a in args) { int n; if (int.TryParse(a, out n)) port = n; else if (a == "--no-browser") open = false; }
+    int port = 8360; bool open = true, mobile = false;
+    foreach (string a in args) { int n; if (int.TryParse(a, out n)) port = n; else if (a == "--no-browser") open = false; else if (a == "--mobile") mobile = true; }
     string url = "http://localhost:" + port;
     root = AppDomain.CurrentDomain.BaseDirectory;
     if (!File.Exists(Path.Combine(root, "web", "index.html"))) {
@@ -30,6 +30,7 @@ static class Program {
       Console.WriteLine("\n  Port " + port + " is already in use: the player may already be running.\n\n  Press Enter to close.");
       if (open) Browser(url); Console.ReadLine(); return 1;
     }
+    Unpack.Prepare(Path.Combine(root, "media"), mobile);
     Console.WriteLine("\n  Player: " + url + "\n\n  To stop the player, close this window.\n");
     if (open) Browser(url);
     while (true) {

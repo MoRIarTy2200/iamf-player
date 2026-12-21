@@ -4,6 +4,8 @@ media/*
 certs/
 __pycache__/
 bin/
+ffmpeg.exe
+ffprobe.exe
 obj/
 .DS_Store
 ._*

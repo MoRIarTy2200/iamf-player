@@ -1,0 +1,171 @@
+// Turns media/iamf.mp4 (video + IAMF audio) into the files the player reads, using FFmpeg.
+// Same logic as unpack.py: keep the two in step.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+
+class Problem : Exception { public Problem(string m) : base(m) { } }
+
+static class Unpack {
+  const string Source = "iamf.mp4", Video = "video.mp4", Mobile = "video-mobile.mp4", Ambi = "ambisonic.wav", Head = "headlocked.wav", Stamp = "iamf-unpacked.txt";
+  static string media;
+  static string P(string n) { return Path.Combine(media, n); }
+
+  public static void Prepare(string folder, bool mobile) {
+    media = folder;
+    try { Run(); if (mobile) MakeMobile(); }
+    catch (Problem e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
+    catch (IOException e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
+    catch (UnauthorizedAccessException e) { Console.WriteLine("\n  Problem with the media folder: " + e.Message); }
+  }
+
+  class Mix { public List<int> Ambi; public double AmbiDb; public int Stereo = -1; public double StereoDb; }
+
+  static double Db(Dictionary<string, string> d, string key) {
+    string v; if (!d.TryGetValue(key, out v)) return 0;
+    string[] p = v.Split('/');
+    return double.Parse(p[0], CultureInfo.InvariantCulture) / (p.Length > 1 ? double.Parse(p[1], CultureInfo.InvariantCulture) : 1);
+  }
+  static string Get(Dictionary<string, string> d, string key) { string v; return d.TryGetValue(key, out v) ? v : "?"; }
+
+  static Mix Parse(string flat) {
+    const string comp = "components.component.0.", first = comp + "subcomponents.subcomponent.0.";
+    var groups = new SortedDictionary<int, Dictionary<string, string>>();
+    foreach (string line in flat.Split('\n')) {
+      Match m = Regex.Match(line.Trim(), @"^stream_groups\.stream_group\.(\d+)\.(.+?)=(.*)$"); if (!m.Success) continue;
+      int n = int.Parse(m.Groups[1].Value);
+      if (!groups.ContainsKey(n)) groups[n] = new Dictionary<string, string>();
+      groups[n][m.Groups[2].Value] = m.Groups[3].Value.Trim('"');
+    }
+    var elements = new SortedDictionary<int, Dictionary<string, string>>(); var mixes = new List<SortedDictionary<int, double>>();
+    foreach (var d in groups.Values) {
+      if (Get(d, "type") == "IAMF Audio Element") elements[Convert.ToInt32(d["id"], 16)] = d;
+      else if (Get(d, "type") == "IAMF Mix Presentation") {
+        var mix = new SortedDictionary<int, double>();
+        foreach (var kv in d) {
+          Match m = Regex.Match(kv.Key, "^" + Regex.Escape(comp) + @"(subcomponents\.subcomponent\.\d+\.)(pieces\.piece\.\d+\.)stream_id$");
+          if (m.Success) mix[int.Parse(kv.Value)] = Db(d, comp + m.Groups[1].Value + "default_mix_gain") + Db(d, comp + m.Groups[1].Value + m.Groups[2].Value + "default_mix_gain");
+        }
+        mixes.Add(mix);
+      }
+    }
+    // FFmpeg mixes up packets when an IAMF substream has the same ID as another track: an audio channel would
+    // silently end up inside the video.
+    var ids = Regex.Matches(flat, @"^streams\.stream\.\d+\.id=(.*?)\r?$", RegexOptions.Multiline).Cast<Match>().Select(m => m.Groups[1].Value).ToList();
+    if (elements.Count > 0 && ids.Count != ids.Distinct().Count())
+      throw new Problem("an audio substream has the same ID as another track, and FFmpeg cannot separate them. Export the file with different substream IDs.");
+    if (elements.Count == 0) throw new Problem("no IAMF audio found. Is it the output of an IAMF muxer? An old FFmpeg may also not recognise it.");
+    Func<int, bool> scene = e => Get(elements[e], comp + "audio_element_type") == "1";
+    var use = mixes.FirstOrDefault(m => m.Keys.Any(e => elements.ContainsKey(e) && scene(e))) ?? mixes.FirstOrDefault();
+    if (use == null) { use = new SortedDictionary<int, double>(); foreach (int e in elements.Keys) use[e] = 0; }
+    var r = new Mix();
+    foreach (int e in use.Keys) {
+      Dictionary<string, string> d; if (!elements.TryGetValue(e, out d)) continue;
+      string layout = Get(d, first + "channel_layout");
+      var streams = Enumerable.Range(0, int.Parse(d["nb_streams"])).Select(i => int.Parse(d["streams.stream." + i + ".index"])).ToList();
+      if (scene(e)) {
+        Match o = Regex.Match(layout, "^ambisonic ([123])$"); int side = o.Success ? int.Parse(o.Groups[1].Value) + 1 : 0;
+        if (!o.Success || Get(d, first + "ambisonics_mode") != "0" || streams.Count != side * side)
+          throw new Problem("unsupported ambisonic element (" + layout + "). It must be 1st to 3rd order, in mono mode.");
+        if (r.Ambi != null) throw new Problem("the mix has more than one ambisonic element.");
+        r.Ambi = streams; r.AmbiDb = use[e];
+      } else if (Get(d, comp + "nb_layers") == "1" && (layout == "stereo" || layout == "binaural") && streams.Count == 1) {
+        if (r.Stereo >= 0) throw new Problem("the mix has more than one stereo element.");
+        r.Stereo = streams[0]; r.StereoDb = use[e];
+      } else throw new Problem("unsupported audio element (" + layout + "). Only ambisonics plus an optional stereo element can be played.");
+    }
+    if (r.Ambi == null) throw new Problem("the mix has no ambisonic element.");
+    return r;
+  }
+
+  static string Vol(double db) { return db == 0 ? "" : ",volume=" + db.ToString("F4", CultureInfo.InvariantCulture) + "dB"; }
+  static string Filter(Mix m) {
+    string f = string.Concat(m.Ambi.Select(i => "[0:" + i + "]")) + "amerge=inputs=" + m.Ambi.Count + Vol(m.AmbiDb) + "[ambi]";
+    return m.Stereo < 0 ? f : f + ";[0:" + m.Stereo + "]anull" + Vol(m.StereoDb) + "[head]";
+  }
+
+  static string Fingerprint(string path) {
+    using (var h = SHA256.Create()) using (var f = File.OpenRead(path)) using (var all = new MemoryStream()) {
+      byte[] size = Encoding.ASCII.GetBytes(f.Length.ToString(CultureInfo.InvariantCulture)); all.Write(size, 0, size.Length);
+      foreach (long at in new long[] { 0, Math.Max(0, f.Length - (1 << 20)) }) {
+        f.Seek(at, SeekOrigin.Begin); byte[] b = new byte[1 << 20]; int have = 0, n;
+        while (have < b.Length && (n = f.Read(b, have, b.Length - have)) > 0) have += n;
+        all.Write(b, 0, have);
+      }
+      return BitConverter.ToString(h.ComputeHash(all.ToArray())).Replace("-", "").ToLowerInvariant();
+    }
+  }
+
+  // Files we made ("made"), and those among them that nobody has replaced ("ours").
+  static string ReadStamp(HashSet<string> made, HashSet<string> ours) {
+    string source = null; if (!File.Exists(P(Stamp))) return null;
+    foreach (string line in File.ReadAllLines(P(Stamp))) {
+      string[] p = line.Trim().Split(' '); if (p.Length != 2) continue;
+      if (p[0] == "source") source = p[1];
+      else if (new[] { Video, Mobile, Ambi, Head }.Contains(p[0])) {
+        made.Add(p[0]);
+        if (File.Exists(P(p[0])) && new FileInfo(P(p[0])).Length.ToString(CultureInfo.InvariantCulture) == p[1]) ours.Add(p[0]);
+      }
+    }
+    return source;
+  }
+
+  // Runs in the media folder with plain file names, so nothing in the arguments needs quoting.
+  static int Tool(string name, string args, bool capture, out string output) {
+    var i = new ProcessStartInfo(name, args) { UseShellExecute = false, WorkingDirectory = media, RedirectStandardOutput = capture };
+    if (capture) i.StandardOutputEncoding = Encoding.UTF8;
+    try { using (Process p = Process.Start(i)) { output = capture ? p.StandardOutput.ReadToEnd() : ""; p.WaitForExit(); return p.ExitCode; } }
+    catch (System.ComponentModel.Win32Exception) {
+      throw new Problem("FFmpeg is needed to unpack iamf.mp4. Install it with:\n    winget install Gyan.FFmpeg\n" +
+        "  or put ffmpeg.exe and ffprobe.exe next to start-windows.exe. Then start the player again.");
+    }
+  }
+  static void FFmpeg(string args) {
+    string o; if (Tool("ffmpeg", "-v error -stats -nostdin -y " + args, false, out o) != 0) throw new Problem("FFmpeg failed: see the message above.");
+  }
+
+  static void Run() {
+    if (!File.Exists(P(Source))) return;
+    var made = new HashSet<string>(); var ours = new HashSet<string>(); string source = ReadStamp(made, ours);
+    var theirs = new[] { Video, Ambi, Head }.Where(n => File.Exists(P(n)) && !ours.Contains(n)).ToArray();
+    if (theirs.Length > 0) {
+      Console.WriteLine("\n  media/" + Source + " was not unpacked, because " + string.Join(", ", theirs) + " would be overwritten.\n" +
+        "  The player uses those files. To use the IAMF file instead, move them out of the media folder."); return;
+    }
+    string mark = Fingerprint(P(Source));
+    if (mark == source && made.All(n => n == Mobile || ours.Contains(n))) return;
+    Console.WriteLine("\n  Unpacking media/" + Source + " (only the first time)...");
+    string flat; if (Tool("ffprobe", "-v error -show_streams -show_stream_groups -of flat " + Source, true, out flat) != 0) throw new Problem("FFmpeg cannot read the file.");
+    Mix mix = Parse(flat); bool head = mix.Stereo >= 0;
+    long free; try { free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(media))).AvailableFreeSpace; } catch (Exception) { free = long.MaxValue; }  // e.g. network folders
+    if (free < new FileInfo(P(Source)).Length * 1.1) throw new Problem("not enough free disk space.");
+    var names = new List<string> { Video, Ambi }; if (head) names.Add(Head);
+    const string wav = " -c:a pcm_s24le -rf64 auto part-";
+    try {
+      FFmpeg("-i " + Source + " -filter_complex " + Filter(mix) + " -map 0:v:0 -c:v copy -movflags +faststart -write_tmcd 0 part-" + Video +
+        " -map [ambi]" + wav + Ambi + (head ? " -map [head]" + wav + Head : ""));
+      foreach (string n in ours) File.Delete(P(n));
+      File.WriteAllText(P(Stamp), "source " + mark + "\n" + string.Concat(names.Select(n => n + " " + new FileInfo(P("part-" + n)).Length + "\n")));
+      foreach (string n in names) File.Move(P("part-" + n), P(n));
+    } finally { foreach (string n in names) File.Delete(P("part-" + n)); }
+    Console.WriteLine("  Done: " + mix.Ambi.Count + " ambisonic channels" + (head ? " + head-locked stereo." : "."));
+  }
+
+  static void MakeMobile() {
+    if (File.Exists(P(Mobile)) || !File.Exists(P(Video))) return;
+    Console.WriteLine("\n  Making media/" + Mobile + " (this can take several minutes)...");
+    string part = "part-" + Mobile;
+    try {
+      FFmpeg("-i " + Video + " -map 0:v:0 -an -vf scale=w=min(4096\\,iw):h=min(2048\\,ih),format=yuv420p -c:v libx264 -preset fast -crf 19 -maxrate 50M -bufsize 60M -g 25 -write_tmcd 0 -movflags +faststart " + part);
+      var ours = new HashSet<string>(); ReadStamp(new HashSet<string>(), ours);
+      if (ours.Contains(Video)) File.AppendAllText(P(Stamp), Mobile + " " + new FileInfo(P(part)).Length + "\n");
+      File.Move(P(part), P(Mobile));
+    } finally { File.Delete(P(part)); }
+  }
+}
