@@ -135,6 +135,13 @@ static class Unpack {
     return source;
   }
 
+  static string Date(string n) { return new DateTimeOffset(File.GetLastWriteTimeUtc(P(n))).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture); }
+  // Modification time of the unpacked iamf.mp4. Null if an older version of the player wrote the file.
+  static string ReadDate() {
+    if (!File.Exists(P(Stamp))) return null;
+    string l = File.ReadAllLines(P(Stamp)).FirstOrDefault(x => x.StartsWith("date ")); return l == null ? null : l.Substring(5).Trim();
+  }
+
   // Runs in the media folder with plain file names, so nothing in the arguments needs quoting.
   static int Tool(string name, string args, bool capture, out string output, bool background = false) {
     var i = new ProcessStartInfo(name, args) { UseShellExecute = false, WorkingDirectory = media, RedirectStandardOutput = capture };
@@ -158,7 +165,9 @@ static class Unpack {
         "  The player uses those files. To use the IAMF file instead, move them out of the media folder."); return;
     }
     string mark = Fingerprint(P(Source));
-    if (mark == source && made.All(n => n == Mobile || ours.Contains(n))) return;
+    // The fingerprint only covers the two ends of the file: a new mix can have the same size and the same ends, but not the same date.
+    string date = Date(Source), known = ReadDate();
+    if (mark == source && made.All(n => n == Mobile || ours.Contains(n)) && (known == null || known == date)) return;
     Console.WriteLine("\n  Unpacking media/" + Source + " (only the first time)...");
     string flat; if (Tool("ffprobe", "-v error -show_streams -show_stream_groups -of flat " + Source, true, out flat) != 0) throw new Problem("FFmpeg cannot read the file.");
     Mix mix = Parse(flat); bool head = mix.Stereo >= 0;
@@ -170,7 +179,7 @@ static class Unpack {
       FFmpeg("-i " + Source + " -filter_complex " + Filter(mix) + " -map 0:v:0 -c:v copy -movflags +faststart -write_tmcd 0 part-" + Video +
         " -map [ambi]" + wav + Ambi + (head ? " -map [head]" + wav + Head : ""));
       foreach (string n in ours) File.Delete(P(n));
-      File.WriteAllText(P(Stamp), "source " + mark + "\n" + string.Concat(names.Select(n => n + " " + new FileInfo(P("part-" + n)).Length + "\n")));
+      File.WriteAllText(P(Stamp), "source " + mark + "\ndate " + date + "\n" + string.Concat(names.Select(n => n + " " + new FileInfo(P("part-" + n)).Length + "\n")));
       foreach (string n in names) File.Move(P("part-" + n), P(n));
     } finally { foreach (string n in names) File.Delete(P("part-" + n)); }
     Console.WriteLine("  Done: " + mix.Ambi.Count + " ambisonic channels" + (head ? " + head-locked stereo." : "."));
@@ -183,22 +192,41 @@ static class Unpack {
 
   // Identifies the current WAV files, so that a new export is noticed.
   static string AudioSource() {
-    return string.Join(" ", new[] { Ambi, Head }.Where(n => File.Exists(P(n))).Select(n => n + ":" + new FileInfo(P(n)).Length + ":" + new DateTimeOffset(File.GetLastWriteTimeUtc(P(n))).ToUnixTimeSeconds()));
+    return string.Join(" ", new[] { Ambi, Head }.Where(n => File.Exists(P(n))).Select(n => n + ":" + new FileInfo(P(n)).Length + ":" + Date(n)));
   }
-  static bool AudioIsCurrent() { return File.Exists(P(Audio)) && File.Exists(P(AudioStamp)) && File.ReadAllText(P(AudioStamp)).Trim() == AudioSource(); }
+  static string AudioHash() {
+    using (var h = SHA256.Create()) {
+      byte[] b = new byte[1 << 20]; int n;
+      foreach (string name in new[] { Ambi, Head }) if (File.Exists(P(name)))
+        using (var f = File.OpenRead(P(name))) while ((n = f.Read(b, 0, b.Length)) > 0) h.TransformBlock(b, 0, n, null, 0);
+      h.TransformFinalBlock(b, 0, 0); return BitConverter.ToString(h.Hash).Replace("-", "").ToLowerInvariant();
+    }
+  }
+  static string Sizes(string source) { return string.Join(" ", source.Split(' ').Select(x => x.Substring(0, Math.Max(0, x.LastIndexOf(':'))))); }
+  // Dates change when the folder is zipped or copied: if only they differ, the content decides.
+  static bool AudioIsCurrent() {
+    if (!File.Exists(P(Audio)) || !File.Exists(P(AudioStamp))) return false;
+    string[] old = File.ReadAllLines(P(AudioStamp)); if (old.Length == 0) return false;
+    string now = AudioSource(); bool same = old[0].Trim() == now;
+    if (same && old.Length > 1) return true;
+    if (!same && (old.Length < 2 || Sizes(old[0].Trim()) != Sizes(now))) return false;
+    string hash = AudioHash(); if (!same && old[1].Trim() != hash) return false;
+    try { File.WriteAllText(P(AudioStamp), now + "\n" + hash + "\n"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    return true;
+  }
 
   // Opus copy for phones: see make_audio in unpack.py for the format.
   static void MakeAudio() {
     if (!File.Exists(P(Ambi)) || AudioIsCurrent()) return;
     int n = Probe(Ambi, "a:0", "channels"); if (n != 4 && n != 9 && n != 16) return;
     Console.WriteLine("  Preparing a compressed copy of the audio for phones...\n");
-    string source = AudioSource(), part = "part-" + Audio; bool head = File.Exists(P(Head));
+    string source = AudioSource(), hash = AudioHash(), part = "part-" + Audio; bool head = File.Exists(P(Head));
     string f = "[0:a]channelmap=map=" + string.Join("|", Enumerable.Range(0, n)) + ":channel_layout=0x" + ((1 << n) - 1).ToString("x") +
       (head ? "[a];[1:a]apad[h];[a][h]amerge=inputs=2,aresample=48000[o]" : ",aresample=48000[o]");
     try {
       FFmpeg("-i " + Ambi + (head ? " -i " + Head : "") + " -filter_complex " + f + " -map [o] -c:a libopus -mapping_family 255 -b:a " + 96000 * (n + (head ? 2 : 0)) +
         " -vbr off -frame_duration 20 -application audio -f data " + part, true);
-      File.Delete(P(Audio)); File.Move(P(part), P(Audio)); File.WriteAllText(P(AudioStamp), source + "\n");
+      File.Delete(P(Audio)); File.Move(P(part), P(Audio)); File.WriteAllText(P(AudioStamp), source + "\n" + hash + "\n");
     } finally { File.Delete(P(part)); }
   }
 

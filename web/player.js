@@ -115,6 +115,9 @@ function onFrame(now, meta) {
   sync(); video.requestVideoFrameCallback(onFrame);
 }
 if (hasVFC) video.requestVideoFrameCallback(onFrame);
+// Phones can take the graphics context away, for example while the page is in the background: rebuild it.
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); haveFrame = false; });
+canvas.addEventListener('webglcontextrestored', () => { initGL(); upload(); });
 
 const rotBuf = new Float32Array(83);
 function draw() {
@@ -224,7 +227,11 @@ async function initAudio() {
   await ctx.audioWorklet.addModule('audio-worklet.js');
   const n = new AudioWorkletNode(ctx, 'player-360', { numberOfInputs: 0, numberOfOutputs: 2, outputChannelCount: [16, 2],
     processorOptions: { chunk: CHUNK, total, order: Math.sqrt(wavA.channels) - 1 } });
-  n.port.onmessage = e => { if (e.data.gen === gen) rep = e.data; };
+  n.port.onmessage = e => {
+    if (e.data.gen !== gen) return;
+    rep = e.data;
+    if (rep.starved && S.running) { halt(); play(); }      // the sound ran out of data: the picture waits for it
+  };
   n.onprocessorerror = () => say('Audio engine error: reload the page.', 0);
   renderer = Omnitone.createHOARenderer(ctx, { ambisonicOrder: 3 });
   await renderer.initialize();
@@ -286,7 +293,8 @@ function sync() {
 let ticket = 0;
 async function play() {
   S.want = true; const t = ++ticket;
-  if (video.currentTime >= video.duration - 0.05) seek(0);
+  if (video.error) return setQuality(S.quality);           // after a lost connection: load again, then continue
+  if (video.currentTime >= video.duration - 0.05) return seek(0);
   await ctx.resume();
   const t0 = performance.now();
   while (video.readyState < 3 || video.seeking || !(audioReady() || rep.pos >= total)) {
@@ -304,7 +312,7 @@ async function play() {
   S.drift = 0; settle = performance.now() + 400; S.running = true; wake();
 }
 function halt() { ticket++; S.running = false; if (node) node.port.postMessage({ type: 'pause' }); video.pause(); video.playbackRate = 1; }
-function pause() { S.want = false; halt(); }
+function pause() { S.want = false; halt(); if (lock) { lock.release().catch(() => {}); lock = null; } }
 function seek(sec) {
   const go = S.want; halt();
   sec = Math.max(0, Math.min(sec, (video.duration || 1e9) - 0.04));
@@ -319,33 +327,39 @@ let waitT;
 function stalled() {
   if (!S.running || video.readyState >= 3) return;
   if (video.seeking) { waitT = setTimeout(stalled, 100); return; }
-  halt(); seekToAudio();
+  halt(); play();
 }
 video.addEventListener('waiting', () => { clearTimeout(waitT); waitT = setTimeout(stalled, 120); });
-function seekToAudio() { S.want = true; play(); }
 video.addEventListener('ended', pause);
 let lock;
-async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+async function wake() {
+  if (lock && !lock.released) return;
+  try { const l = await navigator.wakeLock.request('screen'); if (S.want && (!lock || lock.released)) lock = l; else l.release(); } catch {}
+}
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (S.want) pause(); } else if (S.want) wake();
 });
 
 const has = {};
+let resumeAt = null;                                       // where to continue once the video being loaded is ready
 function setQuality(k) {
-  const at = video.currentTime || 0, go = S.want; if (node) halt();
+  if (node) { halt(); resumeAt ??= video.currentTime; }
   S.quality = k; video.src = FILES[k]; video.load();
   $('quality').textContent = k === 'full' ? 'Mobile version' : 'Full version';
-  if (node) video.addEventListener('loadedmetadata', () => { S.want = go; seek(at); }, { once: true });
 }
 function videoFailed(why) {
   $('quality').hidden = true;
   if (S.quality === 'full' && has.mobile) { setQuality('mobile'); say(why + ' Using video-mobile.mp4.'); }
-  else say(why, 0);
+  else { if (node) pause(); say(why, 0); }
 }
-video.addEventListener('error', () => videoFailed('This browser cannot play the video.'));
+video.addEventListener('error', () => {
+  if (node && video.error.code === MediaError.MEDIA_ERR_NETWORK) { resumeAt ??= video.currentTime; pause(); say('Connection lost. Press Play to try again.', 0); }
+  else videoFailed('This browser cannot play the video.');
+});
 video.addEventListener('loadedmetadata', () => {
   const max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
   if (Math.max(video.videoWidth, video.videoHeight) > max) videoFailed(`The video is too large for this device (limit ${max} px).`);
+  else if (resumeAt !== null) { const at = resumeAt; resumeAt = null; seek(at); }
 });
 
 /* ---------- Controls ---------- */
@@ -398,7 +412,7 @@ canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel
 const zoom = f => { S.fov = Math.max(35, Math.min(110, S.fov * f)); };
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.001)); }, { passive: false });
 addEventListener('keydown', e => {
-  if (!node || e.target.tagName === 'BUTTON' && e.key === ' ') return;
+  if (!node || e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'BUTTON' && e.key === ' ') return;
   const s = 0.08;
   if (e.key === ' ') toggle(); else if (e.key === 'ArrowLeft') S.yaw += s; else if (e.key === 'ArrowRight') S.yaw -= s;
   else if (e.key === 'ArrowUp') S.pitch = Math.min(1.55, S.pitch + s); else if (e.key === 'ArrowDown') S.pitch = Math.max(-1.55, S.pitch - s);

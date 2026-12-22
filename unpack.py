@@ -84,6 +84,11 @@ def read_stamp(media):
     return source, made, {k for k, v in rows if k in made and str(size(k)) == v}
 
 
+def read_date(media):
+    """Modification time of the unpacked iamf.mp4. None if an older version of the player wrote the file."""
+    with open(os.path.join(media, STAMP)) as f: return next((l.split()[1] for l in f if l.startswith("date ")), None)
+
+
 def tool(name):
     if not shutil.which(name):
         raise Problem("FFmpeg is needed to unpack iamf.mp4. Install it, then start the player again:\n"
@@ -107,7 +112,9 @@ def unpack(media):
               "  The player uses those files. To use the IAMF file instead, move them out of the media folder.")
         return
     mark = fingerprint(path(SOURCE))
-    if mark == source and made - {MOBILE} <= ours: return
+    # The fingerprint only covers the two ends of the file: a new mix can have the same size and the same ends, but not the same date.
+    date = str(int(os.path.getmtime(path(SOURCE))))
+    if mark == source and made - {MOBILE} <= ours and read_date(media) in (None, date): return
     print(f"\n  Unpacking media/{SOURCE} (only the first time)...", flush=True)
     r = subprocess.run([tool("ffprobe"), "-v", "error", "-show_streams", "-show_stream_groups", "-of", "flat", SOURCE], cwd=media, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode: raise Problem("FFmpeg cannot read the file: " + r.stderr.strip())
@@ -122,7 +129,7 @@ def unpack(media):
                        "-map", "[ambi]"] + wav + [parts[AMBI]] + (["-map", "[head]"] + wav + [parts[HEAD]] if head is not None else []))
         for n in ours: os.remove(path(n))
         with open(path(STAMP), "w") as f:
-            f.write(f"source {mark}\n" + "".join(f"{n} {os.path.getsize(path(p))}\n" for n, p in parts.items()))
+            f.write(f"source {mark}\ndate {date}\n" + "".join(f"{n} {os.path.getsize(path(p))}\n" for n, p in parts.items()))
         for n, p in parts.items(): os.replace(path(p), path(n))
     finally:
         for p in parts.values():
@@ -141,10 +148,33 @@ def audio_source(media):
     return " ".join(f"{n}:{os.path.getsize(os.path.join(media, n))}:{int(os.path.getmtime(os.path.join(media, n)))}" for n in names)
 
 
+def audio_hash(media):
+    h = hashlib.sha256()
+    for n in (AMBI, HEAD):
+        if os.path.exists(os.path.join(media, n)):
+            with open(os.path.join(media, n), "rb") as f:
+                while d := f.read(1 << 20): h.update(d)
+    return h.hexdigest()
+
+
+def write_audio_stamp(media, source, digest):
+    with open(os.path.join(media, AUDIO_STAMP), "w") as f: f.write(f"{source}\n{digest}\n")
+
+
 def audio_is_current(media):
+    """Dates change when the folder is zipped or copied: if only they differ, the content decides."""
     try:
-        with open(os.path.join(media, AUDIO_STAMP)) as f: return os.path.exists(os.path.join(media, AUDIO)) and f.read().strip() == audio_source(media)
+        with open(os.path.join(media, AUDIO_STAMP)) as f: old = f.read().splitlines()
+        if not old or not os.path.exists(os.path.join(media, AUDIO)): return False
+        now, sizes = audio_source(media), lambda s: [x.rsplit(":", 1)[0] for x in s.split()]
+        if old[0] == now and len(old) > 1: return True
+        if old[0] != now and (len(old) < 2 or sizes(old[0]) != sizes(now)): return False
+        digest = audio_hash(media)
+        if old[0] != now and old[1] != digest: return False
     except OSError: return False
+    try: write_audio_stamp(media, now, digest)
+    except OSError: pass
+    return True
 
 
 def make_audio(media):
@@ -159,7 +189,7 @@ def make_audio(media):
     n, part = probe(media, AMBI, "a:0", "channels"), "part-" + AUDIO
     if n not in (4, 9, 16): return
     print("  Preparing a compressed copy of the audio for phones...\n", flush=True)
-    source, head = audio_source(media), os.path.exists(path(HEAD))
+    source, digest, head = audio_source(media), audio_hash(media), os.path.exists(path(HEAD))
     # FFmpeg cannot merge channels without a layout, so they get an arbitrary one (a mask of the first n speakers):
     # it overlaps with stereo, which makes amerge keep the input order.
     f = "[0:a]channelmap=map=" + "|".join(map(str, range(n))) + f":channel_layout={hex((1 << n) - 1)}"
@@ -168,7 +198,7 @@ def make_audio(media):
         ffmpeg(media, ["-i", AMBI] + (["-i", HEAD] if head else []) + ["-filter_complex", f, "-map", "[o]", "-c:a", "libopus", "-mapping_family", "255",
                        "-b:a", str(96000 * (n + 2 * head)), "-vbr", "off", "-frame_duration", "20", "-application", "audio", "-f", "data", part], background=True)
         os.replace(path(part), path(AUDIO))
-        with open(path(AUDIO_STAMP), "w") as out: out.write(source + "\n")
+        write_audio_stamp(media, source, digest)
     finally:
         if os.path.exists(path(part)): os.remove(path(part))
 
@@ -204,12 +234,15 @@ def make_mobile(media):
 
 
 def prepare(media):
-    for n in (MOBILE, AUDIO):                        # left over from an interrupted start
-        if os.path.exists(os.path.join(media, "part-" + n)): os.remove(os.path.join(media, "part-" + n))
-    try: unpack(media)
-    except Problem as e: print(f"\n  Problem with the media folder: {e}")
+    try:
+        for n in (MOBILE, AUDIO):                    # left over from an interrupted start
+            if os.path.exists(os.path.join(media, "part-" + n)): os.remove(os.path.join(media, "part-" + n))
+        unpack(media)
+    except (Problem, OSError) as e: print(f"\n  Problem with the media folder: {e}")
     # An old compressed copy must not be played instead of new WAV files.
-    if os.path.exists(os.path.join(media, AUDIO)) and not audio_is_current(media): os.remove(os.path.join(media, AUDIO))
+    try:
+        if os.path.exists(os.path.join(media, AUDIO)) and not audio_is_current(media): os.remove(os.path.join(media, AUDIO))
+    except OSError as e: print(f"\n  Problem with the media folder: {e}")
 
 
 def prepare_mobile(media):

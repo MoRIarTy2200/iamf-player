@@ -57,7 +57,11 @@ static class Program {
   const int HttpsPort = 8443;
   static void Background(ThreadStart work) { Thread t = new Thread(work); t.IsBackground = true; t.Start(); }
   static void Accept(TcpListener listener, X509Certificate2 cert) {
-    while (true) { TcpClient c = listener.AcceptTcpClient(); Background(() => Client(c, cert)); }
+    while (true) {
+      TcpClient c;
+      try { c = listener.AcceptTcpClient(); } catch (SocketException) { Thread.Sleep(100); continue; }   // e.g. the client gave up at once
+      Background(() => Client(c, cert));
+    }
   }
   static IPAddress LanAddress() {
     using (Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)) {

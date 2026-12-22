@@ -17,11 +17,11 @@ class Player extends AudioWorkletProcessor {
       else if (m.type === 'rot') this.tgt.set(m.m);
       else if (m.type === 'play') {
         // Restart from the picture: what was already on its way to the ears when the sound stopped is played again.
-        if (this.chunks.has(Math.floor(m.frame / this.N))) { this.pos = m.frame; this.gain = 0; this.report(); }
-        this.playing = true;
+        if (this.chunks.has(Math.floor(m.frame / this.N))) { this.pos = m.frame; this.gain = 0; this.starved = false; this.report(); }
+        this.playing = true; this.starved = false;
       }
       else if (m.type === 'pause') this.playing = false;
-      else if (m.type === 'seek') { this.pos = m.frame; this.gen = m.gen; this.chunks.clear(); this.gain = 0; this.report(); }
+      else if (m.type === 'seek') { this.pos = m.frame; this.gen = m.gen; this.chunks.clear(); this.gain = 0; this.starved = false; this.report(); }
     };
   }
   report() {

@@ -78,7 +78,8 @@ def lan_ip():
 def certificate(ip):
     d = os.path.join(BASE, "certs"); os.makedirs(d, exist_ok=True)
     crt, key = os.path.join(d, f"{ip}.crt"), os.path.join(d, f"{ip}.key")
-    if not (os.path.exists(crt) and os.path.exists(key)):
+    if not (os.path.exists(crt) and os.path.exists(key)
+            and subprocess.run(["openssl", "x509", "-checkend", "86400", "-noout", "-in", crt], capture_output=True).returncode == 0):   # missing or expired
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "365", "-subj", "/CN=IAMF Player local",
                         "-addext", f"subjectAltName=IP:{ip},DNS:localhost", "-keyout", key, "-out", crt], check=True, capture_output=True)
         os.chmod(key, 0o600)
